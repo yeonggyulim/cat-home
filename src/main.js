@@ -6,7 +6,7 @@ import {load,save,refresh,status,level,action} from './state.js';
 const $=id=>document.getElementById(id), host=$('world');
 let state=load(), locked=false, runtime=null, bubbleTimer=0;
 const display=(t)=>{$('bubble').textContent=t;clearTimeout(bubbleTimer);bubbleTimer=setTimeout(()=>{if(!locked)$('bubble').textContent=state.name+'가 편안하게 집에서 시간을 보내고 있어요.'},6500)};
-function renderUI(){for(const [k,val] of [['h',state.h],['p',state.p],['b',state.b]]){$(k+'-val').textContent=Math.round(val);$(k+'-fill').style.width=val+'%'}$('catName').textContent=state.name;$('bondLabel').textContent='Lv. '+level(state)+' · '+status(state);$('day').textContent=(Math.floor(Math.max(0,Date.now()-state.started)/86400000)+1)+'일째';$('treats').textContent=state.treats+'회 남음';$('toys').textContent=state.toys+'회 남음';$('feed').disabled=locked||state.treats<=0;$('play').disabled=locked||state.toys<=0;$('call').disabled=locked;$('cuddle').disabled=locked;$('journal').replaceChildren(...state.journal.slice(0,3).map(n=>{const li=document.createElement('li'),span=document.createElement('span'),time=document.createElement('time');span.textContent=n.text;time.textContent=new Date(n.at).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});li.append(span,time);return li}));save(state)}
+function renderUI(){for(const [k,val] of [['h',state.h],['p',state.p],['b',state.b]]){$(k+'-val').textContent=Math.round(val);$(k+'-fill').style.width=val+'%'}$('catName').textContent=state.name;$('bondLabel').textContent='Lv. '+level(state)+' · '+status(state);$('day').textContent=(Math.floor(Math.max(0,Date.now()-state.started)/86400000)+1)+'일째';$('treats').textContent=state.treats+'회 남음';$('toys').textContent=state.toys+'회 남음';$('feed').disabled=!runtime||locked||state.treats<=0;$('play').disabled=!runtime||locked||state.toys<=0;$('call').disabled=!runtime||locked;$('cuddle').disabled=!runtime||locked;$('journal').replaceChildren(...state.journal.slice(0,3).map(n=>{const li=document.createElement('li'),span=document.createElement('span'),time=document.createElement('time');span.textContent=n.text;time.textContent=new Date(n.at).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});li.append(span,time);return li}));save(state)}
 function setLock(v){locked=v;renderUI()}
 function interact(kind){if(locked||!runtime)return;state=refresh(state);const result=action(state,kind);state=result.s;display(result.text);renderUI();runtime.respond(result.motion)}
 for(const k of ['call','feed','play','cuddle'])$(k).onclick=()=>interact(k);
@@ -16,20 +16,28 @@ setInterval(()=>{state=refresh(state);renderUI()},60000);document.addEventListen
 renderUI();display(state.name+'가 집을 둘러보고 있어요.');
 function dayPhase(){const h=new Date().getHours();return h<6||h>=19?'밤':h<12?'오전':'오후'}
 $('roomTime').textContent='거실 · '+dayPhase();
-let graphics='photo';
-try{graphics=localStorage.getItem('cat-home-graphics')||'photo'}catch{}
-function graphicLabel(mode){
- $('graphics').textContent=mode==='photo'?'3D 모드':'실사풍 모드';
- $('viewHint').textContent=mode==='photo'?'고양이를 눌러 쓰다듬어 보세요.':'방을 드래그하고 고양이를 눌러 쓰다듬어 보세요.';
- $('graphics').onclick=()=>{if(locked)return;try{localStorage.setItem('cat-home-graphics',mode==='photo'?'3d':'photo')}catch{}location.reload()};
+// The cat is always a fully rendered, skinned 3D mesh. Never replace it with a flat photo.
+function unavailable(error){
+ console.warn('3D rendering unavailable',error);
+ runtime=null;host.replaceChildren();setLock(false);
+ document.body.dataset.ready='unavailable';
+ for(const id of ['feed','play','call','cuddle','camera'])$(id).disabled=true;
+ $('roomTime').textContent='3D 연결 필요';$('loading').style.display='grid';$('loading').hidden=false;
+ $('loading').replaceChildren();
+ const note=document.createElement('div');note.className='webglNotice';
+ const title=document.createElement('strong');title.textContent='3D 화면을 열 수 없어요';
+ const message=document.createElement('p');message.textContent='고양이를 사진으로 대체하지 않아요. Safari 또는 Chrome에서 열고 다시 시도해 주세요.';
+ const retry=document.createElement('button');retry.textContent='3D 다시 열기';retry.onclick=()=>location.reload();
+ note.append(title,message,retry);$('loading').append(note);
 }
-if(graphics==='3d'){graphicLabel('3d');createWorld().catch(e=>{console.warn('3D unavailable',e.message);graphicLabel('photo');createFallback(true);})}
-else {graphicLabel('photo');createFallback();}
+$('viewHint').textContent='드래그하면 실제 3D 방을 둘러볼 수 있어요. 고양이를 눌러 쓰다듬어 보세요.';
+$('roomTime').textContent='3D 거실 · '+dayPhase();
+createWorld().catch(unavailable);
 async function createWorld(){
  const scene=new THREE.Scene();scene.background=new THREE.Color('#dfc5a7');const cam=new THREE.PerspectiveCamera(42,host.clientWidth/host.clientHeight,.1,35);
- const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.8));renderer.setSize(host.clientWidth,host.clientHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.14;host.append(renderer.domElement);
- const controls=new OrbitControls(cam,renderer.domElement);controls.enableDamping=true;controls.enablePan=false;controls.minDistance=1.5;controls.maxDistance=5.5;controls.minPolarAngle=.35;controls.maxPolarAngle=1.38;controls.minAzimuthAngle=-.72;controls.maxAzimuthAngle=.95;cam.position.set(1.35,1.05,2.45);controls.target.set(0,.35,.15);controls.update();
- scene.add(new THREE.HemisphereLight(0xfff2d4,0x9d826a,1.65));const sun=new THREE.DirectionalLight(0xffe5ba,2.4);sun.position.set(-2.8,4.1,2.2);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);Object.assign(sun.shadow.camera,{left:-3,right:3,top:3,bottom:-3,near:.1,far:12});sun.shadow.bias=-.001;sun.shadow.normalBias=.025;scene.add(sun);const fill=new THREE.DirectionalLight(0xcbd9ec,.45);fill.position.set(1,2,-2);scene.add(fill);
+ const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.8));renderer.setSize(host.clientWidth,host.clientHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.14;host.append(renderer.domElement);renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();renderer.setAnimationLoop(null);unavailable(new Error('WebGL context lost'))},{once:true});
+ const controls=new OrbitControls(cam,renderer.domElement);controls.enableDamping=true;controls.enablePan=false;controls.minDistance=.87;controls.maxDistance=5.5;controls.minPolarAngle=.35;controls.maxPolarAngle=1.38;controls.minAzimuthAngle=-.72;controls.maxAzimuthAngle=.95;cam.position.set(.90,.75,1.90);controls.target.set(0,.25,.26);controls.update();
+ scene.add(new THREE.HemisphereLight(0xfff3e8,0xb4a49a,2.0));const sun=new THREE.DirectionalLight(0xffebd1,1.75);sun.position.set(-2.8,4.1,2.2);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.radius=4;Object.assign(sun.shadow.camera,{left:-3,right:3,top:3,bottom:-3,near:.1,far:12});sun.shadow.bias=-.001;sun.shadow.normalBias=.025;scene.add(sun);const fill=new THREE.DirectionalLight(0xdfe8f5,.65);fill.position.set(1,2,-2);scene.add(fill);
  const mat=(col,roughness=.85)=>new THREE.MeshStandardMaterial({color:col,roughness});
  const wood=mat('#ab7954'), lightWood=mat('#cf9a68'), cream=mat('#eee0c8'), wall=mat('#f2e4ce'), white=mat('#fff4de'), green=mat('#85967b'), sage=mat('#739178'), pink=mat('#c78f7e'), dark=mat('#78583e');
  function box(w,h,d,x,y,z,m){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;scene.add(o);return o}
@@ -55,10 +63,10 @@ async function createWorld(){
  box(.44,.52,.04,.57,1.61,-1.76,wood);box(.36,.44,.05,.57,1.61,-1.73,white);oval(.095,.13,.016,.57,1.62,-1.69,green);
  // actual rigged cat, authored walk/run/idle/sit/meow clips
  const gltf=await new GLTFLoader().loadAsync(import.meta.env.BASE_URL+'assets/kitten.glb');
- const cat=new THREE.Group(),body=gltf.scene;styleKitten(body);body.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false}});body.scale.set(1.75,1.57,1.61);cat.add(body);scene.add(cat);cat.position.set(-.25,.035,.45);cat.rotation.y=.15;
+ const cat=new THREE.Group(),body=gltf.scene;styleKitten(body);body.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false}});body.scale.set(1.92,1.53,1.65);cat.add(body);scene.add(cat);cat.position.set(-.12,.035,.48);cat.rotation.y=.25;
  const mixer=new THREE.AnimationMixer(body);const clips=Object.fromEntries(gltf.animations.map(a=>[a.name,mixer.clipAction(a)]));let cur='Idle';clips[cur].play();function anim(name,rate=1){if(!clips[name])name='Idle';if(name!==cur){const before=clips[cur],next=clips[name];next.reset().play();before.crossFadeTo(next,.25,false);cur=name}clips[cur].setEffectiveTimeScale(rate)}
  const ball=oval(.06,.06,.06,.6,.08,.2,pink);ball.visible=false;
- let dest=null,after=null,travelSpeed=.43,timer=0,mode='idle',idleUntil=2,close=false,worldTime=0,angle=.15,viewTarget=null;let playSteps=0;
+ let dest=null,after=null,travelSpeed=.43,timer=0,mode='idle',idleUntil=5,close=false,worldTime=0,angle=.25,viewTarget=null;let playSteps=0;
  const points=[[-.95,-.68],[.57,-.55],[1.4,.32],[.25,.7],[-.65,1.02],[-1.12,.05],[-.2,-.92],[.85,.6]];
  function to(x,z,speed,fn){dest=new THREE.Vector3(x,.035,z);travelSpeed=speed;after=fn;anim(speed>.75?'Run':'Walk',speed>.75?1:1.15)}
  function wait(sec,clip='Idle'){dest=null;after=null;anim(clip);idleUntil=worldTime+sec;mode='idle'}
@@ -70,51 +78,21 @@ async function createWorld(){
  if(motion==='meow'){anim('Meow');timer=worldTime+1.3;mode='finish'}
  if(motion==='sit'){anim('Sit');timer=worldTime+1.5;mode='finish'}
  if(motion==='feed'){treat.visible=true;to(1.22,.8,.72,()=>{cat.rotation.y=angle=Math.PI/2;anim('Idle');timer=worldTime+2.4;mode='eating'})}
- if(motion==='cuddle'){to(.25,1.05,.55,()=>{anim('Sit');mode='finish';timer=worldTime+3.5;viewTarget={pos:new THREE.Vector3(1.1,.95,2.25),target:new THREE.Vector3(.25,.22,1.05)};close=true;});}
+ if(motion==='cuddle'){to(.25,1.05,.55,()=>{anim('Sit');mode='finish';timer=worldTime+3.5;viewTarget={pos:new THREE.Vector3(.64,.64,2.10),target:new THREE.Vector3(.25,.23,1.05)};close=true;});}
  if(motion==='play'){ball.visible=true;playSteps=0;function chase(){if(playSteps++>=4){complete();return}const [x,z]=points[Math.floor(Math.random()*points.length)];ball.position.set(x,.08,z);to(x,z,1.05,chase)}chase()}
  }
- runtime={respond,toggleView(){close=!close;viewTarget=close?{pos:new THREE.Vector3(cat.position.x+.82,.64,cat.position.z+1.1),target:cat.position.clone().add(new THREE.Vector3(0,.22,0))}:{pos:new THREE.Vector3(1.35,1.05,2.45),target:new THREE.Vector3(0,.35,.15)}}};
+ runtime={respond,toggleView(){close=!close;viewTarget=close?{pos:new THREE.Vector3(cat.position.x+.55,.48,cat.position.z+.85),target:cat.position.clone().add(new THREE.Vector3(0,.22,0))}:{pos:new THREE.Vector3(.90,.75,1.90),target:new THREE.Vector3(0,.25,.26)}}};
  const ray=new THREE.Raycaster(),pt=new THREE.Vector2();let down;renderer.domElement.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY]});renderer.domElement.addEventListener('pointerup',e=>{if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>10)return;const r=renderer.domElement.getBoundingClientRect();pt.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(pt,cam);if(ray.intersectObject(cat,true).length)interact('pet')});
  const ro=new ResizeObserver(()=>{let w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;cam.aspect=w/h;cam.updateProjectionMatrix();renderer.setSize(w,h)});ro.observe(host);
- $('loading').hidden=true;$('loading').style.display='none';document.body.dataset.ready='true';
+ $('loading').hidden=true;$('loading').style.display='none';document.body.dataset.ready='true';document.body.dataset.renderMode='webgl-3d';document.body.dataset.clips=Object.keys(clips).join(',');document.body.dataset.skinCount=String(body.getObjectsByProperty('isSkinnedMesh',true).length);renderUI();
  const clock=new THREE.Clock();let last=0;
  renderer.setAnimationLoop(()=>{const dt=Math.min(.15,clock.getDelta());if(document.hidden)return;worldTime+=dt;mixer.update(dt);
  if(dest){const dx=dest.x-cat.position.x,dz=dest.z-cat.position.z,dist=Math.hypot(dx,dz);if(dist<.03){cat.position.copy(dest);dest=null;const cb=after;after=null;cb?.()}else{let moves=Math.min(dist,travelSpeed*dt);cat.position.x+=dx/dist*moves;cat.position.z+=dz/dist*moves;const wanted=Math.atan2(dx,dz), turn=Math.atan2(Math.sin(wanted-angle),Math.cos(wanted-angle));angle+=turn*Math.min(1,dt*8);cat.rotation.y=angle;}}
  if(mode==='eating'){body.rotation.x=Math.sin(worldTime*7)*.025+.035;if(worldTime>timer){body.rotation.x=0;complete()}}else if(mode==='finish'&&worldTime>timer){complete()}else if(mode==='idle'&&!locked&&worldTime>idleUntil)roam();
- if(viewTarget){cam.position.lerp(viewTarget.pos,.065);controls.target.lerp(viewTarget.target,.065);if(cam.position.distanceTo(viewTarget.pos)<.02)viewTarget=null}controls.update();renderer.render(scene,cam);
+ if(viewTarget){const f=1-Math.exp(-dt*9);cam.position.lerp(viewTarget.pos,f);controls.target.lerp(viewTarget.target,f);if(cam.position.distanceTo(viewTarget.pos)<.025)viewTarget=null}
+ else if(close){const delta=cat.position.clone().add(new THREE.Vector3(0,.22,0)).sub(controls.target).multiplyScalar(1-Math.exp(-dt*5));controls.target.add(delta);cam.position.add(delta)}
+ controls.update();renderer.render(scene,cam);
  if(worldTime-last>.8){last=worldTime;document.body.dataset.animation=cur;document.body.dataset.position=cat.position.x.toFixed(2)+','+cat.position.z.toFixed(2)}
  });
 }
 
-function createFallback(reduced=false){
- host.replaceChildren();host.classList.add('fallbackRoom');
- const kitty=document.createElement('img');kitty.className='fallbackCat';kitty.alt='모카, 우리 집 아기 고양이';host.append(kitty);kitty.onclick=()=>interact('pet');
- const names=['stand','walk1','walk2','sit','eat','sleep'];
- const assets=Object.fromEntries(names.map(n=>[n,import.meta.env.BASE_URL+'assets/kitten-'+n+'.webp']));
- for(const src of Object.values(assets)){const i=new Image();i.src=src}
- let x=48,y=70,flip=false,close=false,walkFrame=0,walkTimer,roamTimer,transitionTimer;
- function pose(name){kitty.src=assets[name];kitty.dataset.pose=name}
- function transform(){kitty.style.left=x+'%';kitty.style.top=y+'%';kitty.style.transform='translate(-50%,-100%) scaleX('+(flip?-1:1)+') scale('+(close?1.75:.94+(y-60)*.017)+')'}
- function stopWalk(){clearInterval(walkTimer);clearTimeout(transitionTimer);kitty.classList.remove('walking')}
- function move(nx,ny,done=()=>pose('stand'),duration=1400){
-   stopWalk();flip=nx>x;kitty.style.transitionDuration=duration+'ms';x=nx;y=ny;transform();
-   pose('walk1');kitty.classList.add('walking');walkFrame=0;walkTimer=setInterval(()=>pose(++walkFrame%2?'walk2':'walk1'),230);
-   transitionTimer=setTimeout(()=>{stopWalk();pose('stand');done()},duration);
- }
- function schedule(delay=4200){clearTimeout(roamTimer);roamTimer=setTimeout(roam,delay)}
- function roam(){if(locked||close){schedule();return}
-   if(Math.random()<.35){flip=false;transform();pose(Math.random()<.4?'sleep':'sit');schedule(6000)}
-   else move(24+Math.random()*51,62+Math.random()*12,()=>schedule(3500));
- }
- function finish(p='sit'){stopWalk();flip=false;transform();pose(p);setLock(false);schedule()}
- pose('stand');transform();schedule();
- runtime={toggleView(){close=!close;if(close){stopWalk();x=50;y=75;flip=false;transform();pose('sit')}else{transform();schedule()}},
- respond(m){if(m==='idle')return;setLock(true);clearTimeout(roamTimer);close=false;transform();
- if(m==='feed'){move(78,73,()=>{pose('eat');setTimeout(()=>finish(),2000)},1100)}
- else if(m==='play'){move(27,64,()=>move(72,70,()=>move(48,72,()=>finish(),750),750),750)}
- else if(m==='approach'||m==='cuddle'){move(50,76,()=>{flip=false;close=m==='cuddle';transform();pose('sit');setTimeout(()=>finish(),1400)},1100)}
- else {pose('sit');setTimeout(()=>finish(),1100)}
- }};
- $('loading').style.display='none';$('roomTime').textContent=reduced?'거실 · 실사풍 (3D 미지원)':'거실 · 실사풍';document.body.dataset.ready='photo';
- display(state.name+'가 편안하게 집에서 시간을 보내고 있어요.');
-}
