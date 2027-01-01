@@ -5,7 +5,7 @@ import {load,save,refresh,status,level,action} from './state.js';
 const $=id=>document.getElementById(id), host=$('world');
 let state=load(), locked=false, runtime=null, bubbleTimer=0;
 const display=(t)=>{$('bubble').textContent=t;clearTimeout(bubbleTimer);bubbleTimer=setTimeout(()=>{if(!locked)$('bubble').textContent=state.name+'가 편안하게 집에서 시간을 보내고 있어요.'},6500)};
-function renderUI(){for(const [k,val] of [['h',state.h],['p',state.p],['b',state.b]]){$(k+'-val').textContent=val;$(k+'-fill').style.width=val+'%'}$('catName').textContent=state.name;$('bondLabel').textContent='Lv. '+level(state)+' · '+status(state);$('day').textContent=(Math.floor(Math.max(0,Date.now()-state.started)/86400000)+1)+'일째';$('treats').textContent=state.treats+'회 남음';$('toys').textContent=state.toys+'회 남음';$('feed').disabled=locked||state.treats<=0;$('play').disabled=locked||state.toys<=0;$('call').disabled=locked;$('cuddle').disabled=locked;$('journal').replaceChildren(...state.journal.slice(0,3).map(n=>{const li=document.createElement('li'),span=document.createElement('span'),time=document.createElement('time');span.textContent=n.text;time.textContent=new Date(n.at).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});li.append(span,time);return li}));save(state)}
+function renderUI(){for(const [k,val] of [['h',state.h],['p',state.p],['b',state.b]]){$(k+'-val').textContent=Math.round(val);$(k+'-fill').style.width=val+'%'}$('catName').textContent=state.name;$('bondLabel').textContent='Lv. '+level(state)+' · '+status(state);$('day').textContent=(Math.floor(Math.max(0,Date.now()-state.started)/86400000)+1)+'일째';$('treats').textContent=state.treats+'회 남음';$('toys').textContent=state.toys+'회 남음';$('feed').disabled=locked||state.treats<=0;$('play').disabled=locked||state.toys<=0;$('call').disabled=locked;$('cuddle').disabled=locked;$('journal').replaceChildren(...state.journal.slice(0,3).map(n=>{const li=document.createElement('li'),span=document.createElement('span'),time=document.createElement('time');span.textContent=n.text;time.textContent=new Date(n.at).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});li.append(span,time);return li}));save(state)}
 function setLock(v){locked=v;renderUI()}
 function interact(kind){if(locked||!runtime)return;state=refresh(state);const result=action(state,kind);state=result.s;display(result.text);renderUI();runtime.respond(result.motion)}
 for(const k of ['call','feed','play','cuddle'])$(k).onclick=()=>interact(k);
@@ -15,7 +15,7 @@ setInterval(()=>{state=refresh(state);renderUI()},60000);document.addEventListen
 renderUI();display(state.name+'가 집을 둘러보고 있어요.');
 function dayPhase(){const h=new Date().getHours();return h<6||h>=19?'밤':h<12?'오전':'오후'}
 $('roomTime').textContent='거실 · '+dayPhase();
-createWorld().catch(e=>{console.error(e);$('loading').textContent='3D 장면을 열 수 없어요. WebGL을 지원하는 브라우저에서 다시 시도해 주세요.';for(const k of ['call','feed','play','cuddle'])$(k).disabled=true;});
+createWorld().catch(e=>{console.warn('3D unavailable, using reduced graphics',e.message);createFallback();});
 async function createWorld(){
  const scene=new THREE.Scene();scene.background=new THREE.Color('#dfc5a7');const cam=new THREE.PerspectiveCamera(42,host.clientWidth/host.clientHeight,.1,35);
  const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.8));renderer.setSize(host.clientWidth,host.clientHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.14;host.append(renderer.domElement);
@@ -75,4 +75,12 @@ async function createWorld(){
  if(viewTarget){cam.position.lerp(viewTarget.pos,.065);controls.target.lerp(viewTarget.target,.065);if(cam.position.distanceTo(viewTarget.pos)<.02)viewTarget=null}controls.update();renderer.render(scene,cam);
  if(worldTime-last>.8){last=worldTime;document.body.dataset.animation=cur;document.body.dataset.position=cat.position.x.toFixed(2)+','+cat.position.z.toFixed(2)}
  });
+}
+
+function createFallback(){
+ host.replaceChildren();host.classList.add('fallbackRoom');const kitty=document.createElement('img');kitty.src=import.meta.env.BASE_URL+'assets/cat-fallback.png';kitty.className='fallbackCat';kitty.alt='고양이';host.append(kitty);kitty.onclick=()=>interact('pet');let x=42,y=62,flip=false,close=false,timer;
+ function move(nx,ny){flip=nx>x;x=nx;y=ny;kitty.style.left=x+'%';kitty.style.top=y+'%';kitty.style.transform='translate(-50%,-100%) scaleX('+(flip?-1:1)+')'+(close?' scale(1.4)':'');}
+ function roam(){if(!locked)move(22+Math.random()*55,60+Math.random()*16);timer=setTimeout(roam,3400)}
+ move(42,65);roam();runtime={toggleView(){close=!close;move(x,y)},respond(m){if(m==='idle')return;setLock(true);let end=()=>{setLock(false);kitty.classList.remove('bounce');};if(m==='play'){kitty.classList.add('bounce');move(28,60);setTimeout(()=>move(68,69),650);setTimeout(()=>move(44,72),1350);setTimeout(end,2500)}else if(m==='feed'){move(83,77);setTimeout(end,2200)}else if(m==='approach'||m==='cuddle'){move(52,78);setTimeout(end,2200)}else{kitty.classList.add('bounce');setTimeout(end,1000)}}};
+ $('loading').style.display='none';$('roomTime').textContent='거실 · 간편 그래픽';document.body.dataset.ready='fallback';display('간편 그래픽 모드예요. 교감 기능은 그대로 사용할 수 있어요.');
 }

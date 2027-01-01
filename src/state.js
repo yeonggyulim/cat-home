@@ -1,5 +1,5 @@
 export const KEY='cat-home-v1';
-const clamp=v=>Math.round(Math.min(100,Math.max(0,v)));
+const clamp=v=>Math.min(100,Math.max(0,v));
 export const dateKey=(ts=Date.now())=>new Date(ts).toLocaleDateString('en-CA');
 export function init(now=Date.now()){return {name:'모카',h:82,p:75,b:18,started:now,last:now,date:dateKey(now),treats:3,toys:3,journal:[{at:now,text:'우리 집에 처음 왔어요!'}]}}
 export function refresh(data,now=Date.now()){let s={...data};const hours=Math.min(12,Math.max(0,(now-s.last)/3600000));s.h=clamp(s.h-hours*3);s.p=clamp(s.p-hours*2);s.last=now;if(dateKey(now)!==s.date){s.date=dateKey(now);s.treats=3;s.toys=3;}return s}
