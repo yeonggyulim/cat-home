@@ -9,7 +9,7 @@ export const BLOCKS=[
  {name:'food',minX:1.25,maxX:2.0,minZ:.42,maxZ:1.58}
 ];
 export const SPOTS=[[-.77,-.49],[.4,-.46],[1.33,-.25],[.13,.20],[-.56,1.02],[-.78,.14],[.02,-.60],[.86,.39],[.75,1.19]];
-export const TARGETS={feed:[1.18,.78],greet:[.22,1.0],cuddle:[.25,1.05],rest:[-.69,.78]};
+export const TARGETS={feed:[1.23,.78],greet:[.22,1.0],cuddle:[.25,1.05],rest:[-.69,.78]};
 const EPS=1e-8,dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 export function walkable(p){const [x,z]=p;return x>=FLOOR.minX-EPS&&x<=FLOOR.maxX+EPS&&z>=FLOOR.minZ-EPS&&z<=FLOOR.maxZ+EPS&&!BLOCKS.some(r=>x>=r.minX&&x<=r.maxX&&z>=r.minZ&&z<=r.maxZ)}
 // Liang-Barsky segment/rectangle intersection, including edges.

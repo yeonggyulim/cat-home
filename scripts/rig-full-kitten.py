@@ -1,0 +1,237 @@
+import bpy,math,sys,numpy as np
+from mathutils import Vector,Quaternion,Matrix
+from math import sin,cos,pi
+ARGS=sys.argv[sys.argv.index('--')+1:]
+INPUT,OUTPUT=ARGS[:2]
+S=.031
+def T(p):return Vector((-p[0]*S,-p[1]*S,p[2]*S))
+def P(p):return Vector((-p[0]/S,-p[1]/S,p[2]/S))
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath=INPUT)
+objs=[o for o in bpy.context.scene.objects if o.type=='MESH']
+body=max(objs,key=lambda o:len(o.data.vertices)); eyes=[o for o in objs if o!=body]
+body.name='Kitten continuous coat'
+bpy.context.scene.render.fps=30
+# Bake the source model into metric rest-pose geometry, preserving UVs and coherent mesh.
+for o in objs:
+ mat=o.matrix_world.copy()
+ for v in o.data.vertices:v.co=T(mat@v.co)
+ o.matrix_world=Matrix.Identity(4);o.data.update()
+ for m in o.data.materials:
+  if m and m.use_nodes:
+   for n in m.node_tree.nodes:
+    if n.type=='BSDF_PRINCIPLED':
+     for sock,val in [('Metallic',0),('Roughness',.85)]:
+      for l in list(n.inputs[sock].links):m.node_tree.links.remove(l)
+      n.inputs[sock].default_value=val
+rigdat=bpy.data.armatures.new('Kitten skeleton'); rig=bpy.data.objects.new('Kitten rig',rigdat);bpy.context.collection.objects.link(rig)
+bpy.ops.object.select_all(action='DESELECT');rig.select_set(True);bpy.context.view_layer.objects.active=rig;bpy.ops.object.mode_set(mode='EDIT')
+raw={}
+def add(n,h,t,parent=None,deform=True):
+ h,t=Vector(h),Vector(t);raw[n]=(h,t,parent)
+ b=rigdat.edit_bones.new(n);b.head=T(h);b.tail=T(t);b.use_deform=deform
+ if parent:b.parent=rigdat.edit_bones[parent]
+ return b
+add('Root',(0,0,0),(0,0,1),None,False)
+add('Hips',(0,-3.8,5.6),(0,-2.0,5.75),'Root')
+add('Spine',(0,-2.0,5.75),(0,-.3,5.85),'Hips')
+add('Chest',(0,-.3,5.85),(0,1.7,6.1),'Spine')
+add('Neck1',(0,1.7,6.1),(0,2.7,6.85),'Chest')
+add('Neck2',(0,2.7,6.85),(0,3.35,7.65),'Neck1')
+add('Head',(0,3.35,7.65),(0,5.25,7.6),'Neck2')
+for s,sg in [('L',1),('R',-1)]:
+ x=sg
+ add('Front_Upper_'+s,(1.65*x,1.5,5.45),(1.78*x,1.18,3.3),'Chest')
+ add('Front_Lower_'+s,(1.78*x,1.18,3.3),(1.83*x,1.48,.85),'Front_Upper_'+s)
+ add('Front_Paw_'+s,(1.83*x,1.48,.85),(1.83*x,2.02,.36),'Front_Lower_'+s)
+ add('Hind_Upper_'+s,(1.6*x,-3.8,5.32),(1.75*x,-3.43,3.55),'Hips')
+ add('Hind_Lower_'+s,(1.75*x,-3.43,3.55),(1.82*x,-4.79,1.75),'Hind_Upper_'+s)
+ add('Hind_Pastern_'+s,(1.82*x,-4.79,1.75),(1.83*x,-4.62,.8),'Hind_Lower_'+s)
+ add('Hind_Paw_'+s,(1.83*x,-4.62,.8),(1.83*x,-4.05,.36),'Hind_Pastern_'+s)
+tail=[(0,-4.75,6.6),(0,-5.25,7.55),(0,-5.65,8.5),(0,-5.63,9.4),(0,-5.37,10.22),(0,-4.91,10.71)]
+for i in range(len(tail)-1):add('Tail'+str(i+1),tail[i],tail[i+1],'Hips' if i==0 else 'Tail'+str(i))
+bpy.ops.object.mode_set(mode='OBJECT')
+# Anatomically gated distance weights on the single body, with rigid face and smoothly blended joints.
+bpy.ops.object.select_all(action='DESELECT');body.select_set(True);rig.select_set(True);bpy.context.view_layer.objects.active=rig
+body.parent=rig; mod=body.modifiers.new('Kitten skeleton','ARMATURE');mod.object=rig
+names={g.index:g.name for g in body.vertex_groups};print('INITIAL WEIGHTS',len(names),sum(not v.groups for v in body.data.vertices),flush=True)
+# Manual anatomically gated fallback for any unweighted or heat-failed vertex.
+def clamp(x):return max(0,min(1,x))
+def smooth(a,b,x):
+ t=clamp((x-a)/(b-a));return t*t*(3-2*t)
+def distance(p,a,b):
+ v=b-a;t=clamp((p-a).dot(v)/v.length_squared);return (p-a-t*v).length
+for n in raw:
+ if n!='Root' and not body.vertex_groups.get(n):body.vertex_groups.new(name=n)
+names={g.index:g.name for g in body.vertex_groups}
+for v in body.data.vertices:
+ p=P(v.co);x,y,z=p
+ old={names[g.group]:g.weight for g in v.groups if g.weight>1e-5 and names[g.group]!='Root'}
+ if not old:
+  score={}
+  for n,(a,b,_) in raw.items():
+   if n=='Root':continue
+   d=distance(p,a,b);score[n]=math.exp(-d*d/.85)
+  old=score
+ # L/R isolation on lower legs: cannot stretch through another paw.
+ if z<3.0:
+  side='L' if x>0 else 'R';group='Front_' if y>-.7 else 'Hind_'
+  for n in list(old):
+   if not(n.startswith(group) and n.endswith('_'+side)):old[n]=0
+  if max(old.values(),default=0)<.001:
+   for n,(a,b,_) in raw.items():
+    if n.startswith(group) and n.endswith('_'+side):old[n]=math.exp(-distance(p,a,b)**2/.9)
+ # Head weighted rigidly above neck, including ears, eyes, cheeks, and muzzle.
+ head=smooth(2.1,3.35,y)*smooth(5.2,6.6,z)
+ if head>0:
+  old={n:w*(1-head) for n,w in old.items()};old['Head']=old.get('Head',0)+head
+ # Keep tail tip away from hips, do a clean segment-distance blend.
+ tailmask=smooth(4.35,5.3,-y)*smooth(6.45,8,z)
+ if tailmask>0:
+  scores={n:math.exp(-distance(p,a,b)**2/.26) for n,(a,b,_) in raw.items() if n.startswith('Tail')};tot=sum(scores.values())
+  if tot>1e-9:
+   old={n:w*(1-tailmask) for n,w in old.items()}
+   for n,w in scores.items():old[n]=old.get(n,0)+tailmask*w/tot
+ kept=sorted(((n,w) for n,w in old.items() if n in raw and w>1e-6),key=lambda q:-q[1])[:4];tot=sum(w for n,w in kept)
+ if not kept:kept=[('Spine',1)];tot=1
+ for g in list(v.groups):body.vertex_groups[g.group].remove([v.index])
+ for n,w in kept:body.vertex_groups[n].add([v.index],w/tot,'REPLACE')
+for o in eyes:
+ o.name='Kitten eyes';o.parent=rig
+ g=o.vertex_groups.new(name='Head');g.add(list(range(len(o.data.vertices))),1,'REPLACE')
+ mod=o.modifiers.new('Kitten skeleton','ARMATURE');mod.object=rig
+# Natural kitten eyes: a subtle radial hazel-green iris on the actual curved eye geometry.
+# Eye UVs are projected from their front surface, not on a billboard.
+N=384
+yy,xx=np.mgrid[0:N,0:N];xx=(xx+.5-N/2)/(N/2);yy=(yy+.5-N/2)/(N/2)
+r=np.sqrt(xx*xx+yy*yy);ang=np.arctan2(yy,xx);noise=.55+.19*np.sin(87*ang+18*r)+.12*np.sin(43*ang-43*r)+.11*np.sin(141*ang+31*r)
+iris=np.empty((N,N,3),dtype=np.float32)
+for k,c in enumerate([.37,.34,.22]):iris[:,:,k]=c*(.65+.65*noise)*(1-.28*np.clip((r-.75)/.25,0,1))
+# Large but not fully black pupils, and a dark limbal ring.
+pupil=np.clip((np.sqrt((xx/.56)**2+(yy/.69)**2)-.94)/.08,0,1)
+iris=iris*pupil[:,:,None]+np.array([.013,.012,.010])*(1-pupil[:,:,None]);ring=np.clip((r-.86)/.13,0,1)
+iris=iris*(1-.71*ring[:,:,None])
+rgba=np.ones((N,N,4),dtype=np.float32);rgba[:,:,:3]=np.clip(iris,0,1)
+im=bpy.data.images.new('Kitten iris - procedural',width=N,height=N,alpha=False)
+im.pixels.foreach_set(rgba.ravel());im.pack()
+mat=bpy.data.materials.new('Kitten natural eyes');mat.use_nodes=True
+nt=mat.node_tree;bs=nt.nodes.get('Principled BSDF');bs.inputs['Roughness'].default_value=.24;bs.inputs['Metallic'].default_value=0;bs.inputs['Coat Weight'].default_value=.13
+tx=nt.nodes.new('ShaderNodeTexImage');tx.image=im;nt.links.new(tx.outputs['Color'],bs.inputs['Base Color'])
+for o in eyes:
+ o.data.materials.clear();o.data.materials.append(mat)
+ uv=o.data.uv_layers.active or o.data.uv_layers.new()
+ for lp in o.data.loops:
+  v=P(o.data.vertices[lp.vertex_index].co);x,y,z=v;cx=.736 if x>0 else -.736
+  uv.data[lp.index].uv=(.5+(x-cx)/.70,.5+(z-7.587)/.70)
+# Animate the rig. Each clip preserves the same single continuous coat + eye skin.
+rest={b.name:b.matrix_local.copy() for b in rigdat.bones}
+def restpose():return {n:m.copy() for n,m in rest.items()}
+def target(n,h,t):
+ a,b,_=raw[n];dh,dt=T(h),T(t);dr=T(b)-T(a)
+ q=dr.rotation_difference(dt-dh)
+ M=q.to_matrix().to_4x4()@rest[n].to_3x3().to_4x4();M.translation=dh;return M
+def pose_point(n,p,targetpose):return P(targetpose[n]@rest[n].inverted()@T(p))
+def rotate_about(p,origin,angle):
+ y,z=p[1]-origin[1],p[2]-origin[2]
+ return Vector((p[0],origin[1]+y*cos(angle)-z*sin(angle),origin[2]+y*sin(angle)+z*cos(angle)))
+def local_clip_pose(kind,t):
+ # Build all world-space anatomical points in the original coordinate system,
+ # and then solve each pair of leg segments with fixed lengths.
+ p=restpose();cycle=2*pi*t
+ walking=kind in ('Walk','Trot','Run')
+ seated=kind in ('Sit','Doze','Groom','Pet')
+ eating=kind=='Eat'
+ bodybob=.08*sin(2*cycle) if walking else .045*sin(cycle)
+ # torso pitch: hips sit lower while front paws remain grounded
+ hipd=Vector((0,0,bodybob- (2.35 if seated else 0)))
+ chestd=Vector((0,0,bodybob-.56 if eating else bodybob-.25 if seated else bodybob))
+ for n,f in [('Hips',0),('Spine',.45),('Chest',.85)]:
+  h,tail,_=raw[n];h=h+hipd.lerp(chestd,f);tail=tail+hipd.lerp(chestd,min(1,f+.45))
+  p[n]=target(n,h,tail)
+ # Neck and head: flex continuously, not a disconnected head.
+ neckbase=pose_point('Chest',raw['Neck1'][0],p)
+ rot=(-1.13+.045*sin(cycle*2) if eating else .12 if seated else .06*sin(cycle))
+ if kind=='Groom':rot=-.36+.10*sin(cycle*2)
+ if kind=='Doze':rot=-.34+.025*sin(cycle)
+ if kind=='Meow':rot=.12+.10*sin(cycle)
+ if kind=='Pet':rot=.08+.13*sin(cycle)
+ prev=neckbase
+ for n in ('Neck1','Neck2','Head'):
+  a,b,_=raw[n];d=b-a;d=rotate_about(d,Vector((0,0,0)),rot*(.85 if n!='Head' else .58))
+  tail=prev+d;p[n]=target(n,prev,tail);prev=tail
+ # Two-link analytic IK. Knees/elbows stay toward anatomically correct bend.
+ def ik(a,c,l1,l2,knee_dir):
+  d=c-a;dist=d.length
+  if dist<.001:d=Vector((0,0,-1));dist=1
+  n=d.normalized();dist=min(max(dist,abs(l1-l2)+.01),l1+l2-.01);c=a+n*dist
+  along=(l1*l1-l2*l2+dist*dist)/(2*dist);h=math.sqrt(max(0,l1*l1-along*along))
+  bend=knee_dir-knee_dir.dot(n)*n
+  if bend.length<.001:bend=Vector((0,1,0))
+  return a+n*along+bend.normalized()*h,c
+ for side,sg in [('L',1),('R',-1)]:
+  for front in (True,False):
+   prefix='Front' if front else 'Hind';upper=prefix+'_Upper_'+side;lower=prefix+'_Lower_'+side;paw=prefix+'_Paw_'+side
+   a0,b0,_=raw[upper];b0,c0,_=raw[lower];pa,pe,_=raw[paw]
+   upperHead=pose_point(raw[upper][2],a0,p)
+   # four-beat outward walk; diagonal trot with a quicker lift
+   ph=(t+(0 if front and side=='L' else .50 if front else .25 if side=='R' else .75))%1
+   stride={'Walk':2.10,'Trot':2.75,'Run':3.4}.get(kind,0)
+   dy=lift=0
+   if walking:
+    stance=.65 if kind=='Walk' else .55
+    if ph<stance:dy=stride*(.5-ph/stance)
+    else:
+     u=(ph-stance)/(1-stance);dy=stride*(-.5+u);lift=(.90 if kind=='Walk' else 1.20 if kind=='Trot' else 1.55)*sin(pi*u)
+   if seated and not front:dy=1.0
+   foot=pa+Vector((0,dy,lift))
+   if front:
+    goal=foot; l1=(b0-a0).length;l2=(c0-b0).length
+   else:
+    hockDelta=raw['Hind_Pastern_'+side][1]-raw['Hind_Pastern_'+side][0]
+    if seated:hockDelta=Vector((0,.55,-.78))
+    goal=foot-hockDelta
+    l1=(b0-a0).length;l2=(c0-b0).length
+   knee,end=ik(upperHead,goal,l1,l2,Vector((0,-1 if front else 1,0)))
+   p[upper]=target(upper,upperHead,knee);p[lower]=target(lower,knee,end)
+   if not front:
+    n='Hind_Pastern_'+side;foot=end+hockDelta;p[n]=target(n,end,foot)
+   else:foot=end
+   pawTail=foot+(pe-pa);p[paw]=target(paw,foot,pawTail)
+ # Tail follows the hips with a soft lateral wave, articulated segment by segment.
+ prev=pose_point('Hips',raw['Tail1'][0],p)
+ for i in range(1,6):
+  n='Tail'+str(i);a,b,_=raw[n];d=b-a;d.x+=.16*sin(cycle+i*.6)*(i/2);d=d.normalized()*(b-a).length
+  tail=prev+d;p[n]=target(n,prev,tail);prev=tail
+ return p
+# Export named NLA clips for Three.js.AnimationMixer.
+rig.animation_data_create()
+def addclip(name,duration,frames=25):
+ act=bpy.data.actions.new(name);rig.animation_data.action=act
+ prevQ={}
+ for step in range(frames):
+  t=step/(frames-1);frame=1+round(t*duration*30)
+  mats=local_clip_pose(name,t)
+  for n,(a,b,parent) in raw.items():
+   local=rest[n] if not parent else rest[parent].inverted()@rest[n]
+   desired=mats[n] if not parent else mats[parent].inverted()@mats[n]
+   basis=local.inverted()@desired
+   b=rig.pose.bones[n];loc,q,scale=basis.decompose()
+   if n in prevQ and q.dot(prevQ[n])<0:q.negate()
+   prevQ[n]=q.copy();b.rotation_mode='QUATERNION';b.location=loc;b.rotation_quaternion=q;b.scale=scale
+   b.keyframe_insert(data_path='location',frame=frame,group=n)
+   b.keyframe_insert(data_path='rotation_quaternion',frame=frame,group=n)
+   b.keyframe_insert(data_path='scale',frame=frame,group=n)
+ for fc in act.fcurves:
+  for key in fc.keyframe_points:key.interpolation='LINEAR'
+ rig.animation_data.action=None;track=rig.animation_data.nla_tracks.new();track.name=name;strip=track.strips.new(name,1,act);track.mute=True
+for n,d in [('Idle',2.4),('Walk',1.05),('Trot',.72),('Run',.58),('Sit',2.4),('Meow',1.4),('Eat',1.5),('Groom',1.9),('Doze',2.6),('Pet',1.8)]:
+ addclip(n,d,25)
+# Reset bind pose; tracks are intentionally muted until export.
+for b in rig.pose.bones:b.matrix_basis=Matrix.Identity(4)
+for tr in rig.animation_data.nla_tracks:tr.mute=False
+bpy.context.scene.frame_set(1)
+bpy.ops.object.select_all(action='DESELECT')
+for o in [rig]+objs:o.select_set(True)
+bpy.context.view_layer.objects.active=rig
+bpy.ops.export_scene.gltf(filepath=OUTPUT,export_format='GLB',use_selection=True,export_animations=True,export_animation_mode='NLA_TRACKS',export_force_sampling=True,export_materials='EXPORT',export_image_format='JPEG')
+print('EXPORT COMPLETE',OUTPUT,flush=True)

@@ -28,9 +28,9 @@ with sync_playwright() as p:
   page.wait_for_timeout(600)
   print('width',width,'ready',page.locator('body').get_attribute('data-render-mode'),'skins',page.locator('body').get_attribute('data-skin-count'),'clips',page.locator('body').get_attribute('data-clips'), 'canvas',page.locator('canvas').count(),'photo',page.locator('.fallbackCat').count(), 'overflow',page.evaluate('document.documentElement.scrollWidth>innerWidth'))
   assert page.locator('canvas').count()==1 and page.locator('.fallbackCat').count()==0
-  assert int(page.locator('body').get_attribute('data-head-mesh'))>=1
-  assert page.locator('body').get_attribute('data-skin-count') and int(page.locator('body').get_attribute('data-skin-count'))>=6
-  assert page.locator('body').get_attribute('data-clips')=='Idle,Walk,Trot,Run,Sit,Meow' or set(page.locator('body').get_attribute('data-clips').split(','))=={'Idle','Walk','Trot','Run','Sit','Meow'}
+  assert page.locator('body').get_attribute('data-coherent-kitten')=='true'
+  assert page.locator('body').get_attribute('data-skin-count') and int(page.locator('body').get_attribute('data-skin-count'))>=2
+  assert set(page.locator('body').get_attribute('data-clips').split(','))=={'Idle','Walk','Trot','Run','Sit','Meow','Eat','Groom','Doze','Pet'}
   assert not page.evaluate('document.documentElement.scrollWidth>innerWidth')
   page.screenshot(path=str(base/'test-output'/f'kitten-3d-{width}.png'))
   if width==390:
@@ -43,6 +43,7 @@ with sync_playwright() as p:
    page.screenshot(path=str(base/'test-output'/'kitten-3d-eating.png'))
    page.wait_for_function("document.body.dataset.behavior==='eating' && Number(document.body.dataset.foodPieces)<4",timeout=20000)
    assert page.locator('body').get_attribute('data-safe-position')=='true'
+   assert page.locator('body').get_attribute('data-animation')=='Eat'
    page.wait_for_function("!document.getElementById('feed').disabled",timeout=35000)
    print('feed complete',page.locator('#h-val').inner_text(),page.locator('#treats').inner_text())
    page.locator('#cuddle').click()
