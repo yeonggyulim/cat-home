@@ -37,7 +37,11 @@ with sync_playwright() as p:
    page.screenshot(path=str(base/'test-output'/'kitten-3d-close.png'))
    before=page.locator('#treats').inner_text();print('treat before',before)
    page.locator('#feed').click();assert '2회' in page.locator('#treats').inner_text()
-   page.wait_for_function("document.body.dataset.animation==='Walk'||document.body.dataset.animation==='Run'",timeout=20000)
+   page.wait_for_function("['Walk','Trot','Run'].includes(document.body.dataset.animation)",timeout=20000)
+   page.wait_for_function("document.body.dataset.behavior==='eating' && Number(document.body.dataset.foodPieces)>0",timeout=35000)
+   page.screenshot(path=str(base/'test-output'/'kitten-3d-eating.png'))
+   page.wait_for_function("document.body.dataset.behavior==='eating' && Number(document.body.dataset.foodPieces)<4",timeout=20000)
+   assert page.locator('body').get_attribute('data-safe-position')=='true'
    page.wait_for_function("!document.getElementById('feed').disabled",timeout=35000)
    print('feed complete',page.locator('#h-val').inner_text(),page.locator('#treats').inner_text())
    page.locator('#cuddle').click()
@@ -46,6 +50,26 @@ with sync_playwright() as p:
    page.reload();page.wait_for_function("document.body.dataset.ready==='true'",timeout=45000)
    assert '2회' in page.locator('#treats').inner_text()
    print('reload persistent',page.locator('#treats').inner_text())
+   page.locator('#play').click()
+   page.wait_for_function("document.body.dataset.behavior==='playing'",timeout=25000)
+   observed=[]
+   for _ in range(6):
+    page.wait_for_timeout(1100);observed.append(page.locator('body').get_attribute('data-position'));assert page.locator('body').get_attribute('data-safe-position')=='true'
+   assert len(set(observed))>1
+   page.wait_for_function("!document.getElementById('play').disabled",timeout=60000)
+   print('play moved through safe route',observed)
+  if width==430:
+   # Control only the choice of next idle action after the scene and all assets
+   # are loaded; verify real post-mixer procedural pose phases.
+   page.evaluate("Math.random=()=>0.1")
+   page.wait_for_function("document.body.dataset.behavior==='groom'",timeout=35000)
+   page.screenshot(path=str(base/'test-output'/'kitten-3d-groom.png'))
+   assert page.locator('body').get_attribute('data-safe-position')=='true'
+   page.evaluate("Math.random=()=>0.3")
+   page.wait_for_function("document.body.dataset.behavior==='doze'",timeout=50000)
+   page.screenshot(path=str(base/'test-output'/'kitten-3d-doze.png'))
+   assert page.locator('body').get_attribute('data-safe-position')=='true'
+   print('autonomous grooming and seated doze verified')
   page.close()
  browser.close()
  browser=p.chromium.launch(executable_path=exe,args=args+['--disable-webgl'],env=env,headless=True)

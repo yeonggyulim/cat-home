@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {styleKitten} from './kitten-style.js';
+import {route,walkable,SPOTS,TARGETS} from './navigation.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {load,save,refresh,status,level,action} from './state.js';
@@ -56,7 +57,8 @@ async function createWorld(){
  oval(.39,.10,.29,-1.58,.11,.75,pink);oval(.30,.062,.21,-1.58,.18,.75,cream);
  function bowl(x,z,col){cyl(.18,.135,.09,x,.057,z,mat(col,.5));cyl(.145,.145,.009,x,.107,z,dark)}
  bowl(1.62,.78,'#b7c6bb');bowl(1.62,1.21,'#d8b18a');oval(.13,.009,.13,1.62,.114,1.21,mat('#93b6c2',.28));
- const treat=cyl(.038,.038,.02,1.4,.1,.78,mat('#6a3d25'));treat.visible=false;
+ const treats=new THREE.Group();scene.add(treats);const kibbleMat=mat('#75462b');
+ for(let i=0;i<6;i++){const piece=new THREE.Mesh(new THREE.DodecahedronGeometry(.020,0),kibbleMat);piece.position.set(1.49+(i%3)*.038,.118,.75+Math.floor(i/3)*.054);piece.rotation.set(i*.87,i*.62,i*.31);piece.castShadow=true;treats.add(piece)}treats.visible=false;
  // Small table and plant by the side wall
  box(.65,.07,.5,-1.95,.53,-.25,lightWood);for(let x of [-2.2,-1.7])for(let z of [-.43,-.07])box(.045,.5,.045,x,.26,z,wood);
  cyl(.14,.11,.2,-1.95,.665,-.25,mat('#bb7952'));for(let i=0;i<8;i++){const a=i*2.39;const l=oval(.07,.025,.19,-1.95+Math.cos(a)*.13,.87+(i%3)*.06,-.25+Math.sin(a)*.13,sage);l.rotation.set(.65,a,.3)}
@@ -64,35 +66,119 @@ async function createWorld(){
  // actual rigged cat, authored walk/run/idle/sit/meow clips
  const gltf=await new GLTFLoader().loadAsync(import.meta.env.BASE_URL+'assets/kitten.glb');
  const cat=new THREE.Group(),body=gltf.scene;styleKitten(body);body.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false}});body.scale.set(1.92,1.53,1.65);cat.add(body);scene.add(cat);cat.position.set(-.12,.035,.48);cat.rotation.y=.25;
- const mixer=new THREE.AnimationMixer(body);const clips=Object.fromEntries(gltf.animations.map(a=>[a.name,mixer.clipAction(a)]));let cur='Idle';clips[cur].play();function anim(name,rate=1){if(!clips[name])name='Idle';if(name!==cur){const before=clips[cur],next=clips[name];next.reset().play();before.crossFadeTo(next,.25,false);cur=name}clips[cur].setEffectiveTimeScale(rate)}
- const ball=oval(.06,.06,.06,.6,.08,.2,pink);ball.visible=false;
- let dest=null,after=null,travelSpeed=.43,timer=0,mode='idle',idleUntil=5,close=false,worldTime=0,angle=.25,viewTarget=null;let playSteps=0;
- const points=[[-.95,-.68],[.57,-.55],[1.4,.32],[.25,.7],[-.65,1.02],[-1.12,.05],[-.2,-.92],[.85,.6]];
- function to(x,z,speed,fn){dest=new THREE.Vector3(x,.035,z);travelSpeed=speed;after=fn;anim(speed>.75?'Run':'Walk',speed>.75?1:1.15)}
- function wait(sec,clip='Idle'){dest=null;after=null;anim(clip);idleUntil=worldTime+sec;mode='idle'}
- function complete(){setLock(false);treat.visible=false;ball.visible=false;wait(3+Math.random()*3,'Sit')}
- function roam(){const [x,z]=points[Math.floor(Math.random()*points.length)];mode='roam';to(x,z,.42,()=>wait(2+Math.random()*4,Math.random()>.52?'Sit':'Idle'))}
- function respond(motion){
- if(motion==='idle')return;setLock(true);dest=null;after=null;mode=motion;
- if(motion==='approach'){to(.22,1.0,.58,()=>{anim('Meow');timer=worldTime+1.8;mode='finish'});}
- if(motion==='meow'){anim('Meow');timer=worldTime+1.3;mode='finish'}
- if(motion==='sit'){anim('Sit');timer=worldTime+1.5;mode='finish'}
- if(motion==='feed'){treat.visible=true;to(1.22,.8,.72,()=>{cat.rotation.y=angle=Math.PI/2;anim('Idle');timer=worldTime+2.4;mode='eating'})}
- if(motion==='cuddle'){to(.25,1.05,.55,()=>{anim('Sit');mode='finish';timer=worldTime+3.5;viewTarget={pos:new THREE.Vector3(.64,.64,2.10),target:new THREE.Vector3(.25,.23,1.05)};close=true;});}
- if(motion==='play'){ball.visible=true;playSteps=0;function chase(){if(playSteps++>=4){complete();return}const [x,z]=points[Math.floor(Math.random()*points.length)];ball.position.set(x,.08,z);to(x,z,1.05,chase)}chase()}
+ const mixer=new THREE.AnimationMixer(body);const clips=Object.fromEntries(gltf.animations.map(a=>[a.name,mixer.clipAction(a)]));let cur='Idle';clips[cur].play();
+ function anim(name,rate=1){if(!clips[name])name='Idle';if(name!==cur){const before=clips[cur],next=clips[name];next.reset().play();before.crossFadeTo(next,.25,false);cur=name}clips[cur].setEffectiveTimeScale(rate)}
+ const bones=Object.fromEntries(['Neck1','Neck2','Head','Jaw','Ear_L','Ear_R','Chest','Spine'].map(n=>[n,body.getObjectByName(n)]));
+ const savedPose=new Map(),offsetQ=new THREE.Quaternion(),offsetEuler=new THREE.Euler();
+ function clearOffsets(){for(const [bone,q] of savedPose)bone.quaternion.copy(q);savedPose.clear()}
+ function offset(name,x=0,y=0,z=0){const bone=bones[name];if(!bone)return;if(!savedPose.has(bone))savedPose.set(bone,bone.quaternion.clone());bone.quaternion.multiply(offsetQ.setFromEuler(offsetEuler.set(x,y,z)))}
+ const smooth=t=>{t=THREE.MathUtils.clamp(t,0,1);return t*t*(3-2*t)};
+ const ease=(x,a,b)=>smooth((x-a)/(b-a));
+ const ball=oval(.055,.055,.055,.6,.09,.2,pink);ball.visible=false;
+ // A ring around the real ball makes its rolling direction readable.
+ const stripe=new THREE.Mesh(new THREE.TorusGeometry(.054,.006,6,18),mat('#f6e1d2'));stripe.rotation.x=Math.PI/2;ball.add(stripe);stripe.scale.setScalar(1/.055);
+ let dest=null,legs=[],after=null,travelSpeed=.43,velocity=0,timer=0,phaseStart=0,mode='idle',idleUntil=4,close=false,worldTime=0,angle=.25,viewTarget=null;
+ let face=null,faceDone=null,ballPath=[],playSteps=0,groomSide=1,lastIdle=null,actionCamera=false;
+ function pos(){return [cat.position.x,cat.position.z]}
+ function notice(t){display(state.name+t)}
+ function clearTravel(){dest=null;legs=[];after=null;face=null;faceDone=null;velocity=0;ballPath=[]}
+ function phase(next,sec,clip){mode=next;phaseStart=worldTime;timer=worldTime+sec;anim(clip)}
+ function orient(y,fn){face=y;faceDone=fn;velocity=0;anim('Idle')}
+ function to(x,z,speed,fn){face=null;faceDone=null;const path=route(pos(),[x,z]);if(!path.length){complete();return false}legs=path;dest=new THREE.Vector3(...[legs[0][0],.035,legs[0][1]]);legs.shift();travelSpeed=speed;after=fn;anim(speed>.77?'Run':speed>.5?'Trot':'Walk',1);return true}
+ function wait(sec,clip='Idle'){clearTravel();anim(clip);idleUntil=worldTime+sec;mode='idle'}
+ function complete(){setLock(false);treats.visible=false;ball.visible=false;wait(3+Math.random()*3,'Sit');if(actionCamera&&!close)viewTarget={pos:new THREE.Vector3(.90,.75,1.90),target:new THREE.Vector3(0,.25,.26)};actionCamera=false;notice('가 편하게 앉아 쉬고 있어요.')}
+ function roam(){
+   const choices=SPOTS.filter(p=>Math.hypot(p[0]-cat.position.x,p[1]-cat.position.z)>.4);
+   const actionType=Math.random();mode='roam';
+   if(actionType<.24&&lastIdle!=='groom'){
+     lastIdle='groom';groomSide=Math.random()>.5?1:-1;
+     notice('가 고개를 돌려 털을 다듬고 있어요.');
+     phase('groom',5.0,'Sit');return;
+   }
+   if(actionType<.46&&lastIdle!=='doze'){
+     lastIdle='doze';to(...TARGETS.rest,.34,()=>orient(Math.PI*.42,()=>{notice('가 자기 자리 옆에서 졸고 있어요.');phase('doze',7,'Sit')}));return;
+   }
+   lastIdle='walk';const [x,z]=choices[Math.floor(Math.random()*choices.length)];
+   notice('가 거실을 천천히 둘러보고 있어요.');to(x,z,.38,()=>{wait(2+Math.random()*3,Math.random()>.4?'Sit':'Idle')});
  }
- runtime={respond,toggleView(){close=!close;viewTarget=close?{pos:new THREE.Vector3(cat.position.x+.55,.48,cat.position.z+.85),target:cat.position.clone().add(new THREE.Vector3(0,.22,0))}:{pos:new THREE.Vector3(.90,.75,1.90),target:new THREE.Vector3(0,.25,.26)}}};
+ function lookAndThen(target,fn){orient(target,fn)}
+ function respond(motion){
+   if(motion==='idle')return;
+   setLock(true);clearTravel();treats.visible=false;ball.visible=false;mode=motion;phaseStart=worldTime;
+   if(motion==='approach'){
+     to(...TARGETS.greet,.53,()=>lookAndThen(.05,()=>phase('finish',1.7,'Meow')));
+   } else if(motion==='meow'){phase('finish',1.45,'Meow')}
+   else if(motion==='sit'){lookAndThen(.05,()=>phase('petted',2.2,'Sit'))}
+   else if(motion==='feed'){
+     treats.visible=true;treats.children.forEach(p=>p.visible=true);
+     to(...TARGETS.feed,.54,()=>lookAndThen(Math.PI/2,()=>{notice('가 그릇에 고개를 숙이고 간식을 먹어요.');actionCamera=true;viewTarget={pos:cat.position.clone().add(new THREE.Vector3(.66,.55,1.34)),target:cat.position.clone().add(new THREE.Vector3(.20,.20,0))};phase('eating',3.4,'Idle')}));
+   } else if(motion==='cuddle'){
+     to(...TARGETS.cuddle,.48,()=>lookAndThen(.05,()=>{phase('petted',3.2,'Sit');viewTarget={pos:new THREE.Vector3(.64,.64,2.10),target:new THREE.Vector3(.25,.23,1.05)};close=true}));
+   } else if(motion==='play'){
+     ball.visible=true;playSteps=0;
+     function chase(){
+       if(playSteps++>=3){complete();return}
+       const choices=SPOTS.filter(p=>Math.hypot(p[0]-cat.position.x,p[1]-cat.position.z)>.72);
+       const [x,z]=choices[Math.floor(Math.random()*choices.length)];
+       const initial=pos(),target=[x,z];ball.position.set(initial[0],.08,initial[1]);ballPath=route(initial,target).map(p=>new THREE.Vector3(p[0],.08,p[1]));
+       mode='playing';to(x,z,.76,chase);
+     }
+     chase()
+   }
+ }
+ function updatePose(){
+   const t=worldTime-phaseStart;
+   if(mode==='eating'){
+     const ramp=ease(t,0,.55)*(1-ease(t,2.8,3.4));
+     // Tilt only the rigged neck/head, never the entire mesh. A subtle jaw
+     // rotation and head bob emulate taking a succession of bites.
+     offset('Chest',ramp*.10);offset('Neck1',ramp*.68);offset('Neck2',ramp*.26);offset('Head',ramp*(.27+Math.sin(t*11)*.065));offset('Jaw',ramp*(.035+Math.max(0,Math.sin(t*12))*.12));
+     const gone=Math.min(6,Math.floor(Math.max(0,t-.55)/.37));treats.children.forEach((p,i)=>p.visible=i>=gone);
+   }else if(mode==='groom'){
+     const ramp=ease(t,0,.7)*(1-ease(t,4.1,5));offset('Neck1',.23*ramp,.28*ramp*groomSide,0);offset('Neck2',.31*ramp,.43*ramp*groomSide,-.14*ramp*groomSide);offset('Head',ramp*(.25+Math.sin(t*8)*.12),0,.11*ramp*groomSide);offset('Jaw',.05*ramp*Math.max(0,Math.sin(t*8)));
+   }else if(mode==='doze'){const ramp=ease(t,0,1.4)*(1-ease(t,5.9,7));offset('Neck1',.12*ramp);offset('Head',ramp*(.30+.055*Math.sin(t*1.8)),0,.08*ramp*Math.sin(t*.9));offset('Chest',.012*Math.sin(t*2.2))}
+   else if(mode==='petted'){const ramp=ease(t,0,.5)*(1-ease(t,Math.max(.7,timer-phaseStart-.6),timer-phaseStart));offset('Head',-.12*ramp,0,.11*ramp*Math.sin(t*2.3));offset('Ear_L',0,0,-.08*ramp);offset('Ear_R',0,0,.08*ramp)}
+ }
+ runtime={respond,toggleView(){actionCamera=false;close=!close;viewTarget=close?{pos:new THREE.Vector3(cat.position.x+.55,.48,cat.position.z+.85),target:cat.position.clone().add(new THREE.Vector3(0,.22,0))}:{pos:new THREE.Vector3(.90,.75,1.90),target:new THREE.Vector3(0,.25,.26)}}};
  const ray=new THREE.Raycaster(),pt=new THREE.Vector2();let down;renderer.domElement.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY]});renderer.domElement.addEventListener('pointerup',e=>{if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>10)return;const r=renderer.domElement.getBoundingClientRect();pt.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(pt,cam);if(ray.intersectObject(cat,true).length)interact('pet')});
  const ro=new ResizeObserver(()=>{let w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;cam.aspect=w/h;cam.updateProjectionMatrix();renderer.setSize(w,h)});ro.observe(host);
  $('loading').hidden=true;$('loading').style.display='none';document.body.dataset.ready='true';document.body.dataset.renderMode='webgl-3d';document.body.dataset.clips=Object.keys(clips).join(',');document.body.dataset.skinCount=String(body.getObjectsByProperty('isSkinnedMesh',true).length);renderUI();
  const clock=new THREE.Clock();let last=0;
- renderer.setAnimationLoop(()=>{const dt=Math.min(.15,clock.getDelta());if(document.hidden)return;worldTime+=dt;mixer.update(dt);
- if(dest){const dx=dest.x-cat.position.x,dz=dest.z-cat.position.z,dist=Math.hypot(dx,dz);if(dist<.03){cat.position.copy(dest);dest=null;const cb=after;after=null;cb?.()}else{let moves=Math.min(dist,travelSpeed*dt);cat.position.x+=dx/dist*moves;cat.position.z+=dz/dist*moves;const wanted=Math.atan2(dx,dz), turn=Math.atan2(Math.sin(wanted-angle),Math.cos(wanted-angle));angle+=turn*Math.min(1,dt*8);cat.rotation.y=angle;}}
- if(mode==='eating'){body.rotation.x=Math.sin(worldTime*7)*.025+.035;if(worldTime>timer){body.rotation.x=0;complete()}}else if(mode==='finish'&&worldTime>timer){complete()}else if(mode==='idle'&&!locked&&worldTime>idleUntil)roam();
+ renderer.setAnimationLoop(()=>{
+ const dt=Math.min(.15,clock.getDelta());if(document.hidden)return;worldTime+=dt;clearOffsets();mixer.update(dt);
+ if(dest){
+   const dx=dest.x-cat.position.x,dz=dest.z-cat.position.z,dist=Math.hypot(dx,dz);
+   if(dist<.018){
+     cat.position.copy(dest);velocity=0;
+     if(legs.length){const [x,z]=legs.shift();dest.set(x,.035,z)}
+     else {dest=null;const cb=after;after=null;cb?.()}
+   }else{
+     const wanted=Math.atan2(dx,dz),turn=Math.atan2(Math.sin(wanted-angle),Math.cos(wanted-angle));
+     angle+=turn*(1-Math.exp(-dt*7));cat.rotation.y=angle;
+     const speed=travelSpeed*Math.max(0,Math.cos(turn))*Math.min(1,.32+dist*5);
+     velocity+=(speed-velocity)*(1-Math.exp(-dt*5));
+     const move=Math.min(dist,velocity*dt);
+     cat.position.x+=dx/dist*move;cat.position.z+=dz/dist*move;
+     anim(travelSpeed>.77?'Run':travelSpeed>.5?'Trot':'Walk',Math.max(.55,Math.min(1.5,velocity/(travelSpeed||.4)+.12)));
+   }
+ }else if(face!==null){
+    const turn=Math.atan2(Math.sin(face-angle),Math.cos(face-angle));
+    angle+=turn*(1-Math.exp(-dt*8));cat.rotation.y=angle;
+    if(Math.abs(turn)<.045){cat.rotation.y=angle=face;face=null;const cb=faceDone;faceDone=null;cb?.()}
+ }else if(mode==='eating'||mode==='groom'||mode==='doze'||mode==='petted'||mode==='finish'){
+    if(worldTime>timer){if(locked)complete();else wait(2.7,'Idle')}
+ }else if(mode==='idle'&&!locked&&worldTime>idleUntil)roam();
+ if(ball.visible&&ballPath.length){
+    const goal=ballPath[0],dx=goal.x-ball.position.x,dz=goal.z-ball.position.z,d=Math.hypot(dx,dz);
+    if(d<.015){ball.position.x=goal.x;ball.position.z=goal.z;ballPath.shift()}
+    else{const step=Math.min(d,dt*1.23);ball.position.x+=dx/d*step;ball.position.z+=dz/d*step;ball.rotation.x+=dz/d*step/.055;ball.rotation.z-=dx/d*step/.055}
+    ball.position.y=.07+(ballPath.length?.028*Math.abs(Math.sin(worldTime*17)):0);
+ }
+ updatePose();
  if(viewTarget){const f=1-Math.exp(-dt*9);cam.position.lerp(viewTarget.pos,f);controls.target.lerp(viewTarget.target,f);if(cam.position.distanceTo(viewTarget.pos)<.025)viewTarget=null}
- else if(close){const delta=cat.position.clone().add(new THREE.Vector3(0,.22,0)).sub(controls.target).multiplyScalar(1-Math.exp(-dt*5));controls.target.add(delta);cam.position.add(delta)}
+ else if(close&&!actionCamera){const delta=cat.position.clone().add(new THREE.Vector3(0,.22,0)).sub(controls.target).multiplyScalar(1-Math.exp(-dt*5));controls.target.add(delta);cam.position.add(delta)}
  controls.update();renderer.render(scene,cam);
- if(worldTime-last>.8){last=worldTime;document.body.dataset.animation=cur;document.body.dataset.position=cat.position.x.toFixed(2)+','+cat.position.z.toFixed(2)}
+ if(worldTime-last>.8){last=worldTime;document.body.dataset.animation=cur;document.body.dataset.position=cat.position.x.toFixed(4)+','+cat.position.z.toFixed(4);document.body.dataset.behavior=mode;document.body.dataset.safePosition=String(walkable(pos()));document.body.dataset.foodPieces=String(treats.visible?treats.children.filter(x=>x.visible).length:0);}
  });
 }
 
