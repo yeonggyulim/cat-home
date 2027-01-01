@@ -4,47 +4,41 @@ const smooth = (a,b,x) => {const t=THREE.MathUtils.clamp((x-a)/(b-a),0,1);return
 const col = s => new THREE.Color(s);
 
 /** The original rig is untouched. Geometry and materials are reshaped in its bind pose.
- * Hair is genuinely three-dimensional, bound to the same skeleton as the coat. */
+ * The head is a separately sculpted 3D mesh bound to the head joint. Hair is genuinely three-dimensional, bound to the same skeleton as the coat. */
 export function styleKitten(root) {
-  const canvas=document.createElement('canvas'); canvas.width=canvas.height=256;
-  const ctx=canvas.getContext('2d');
-  const grad=ctx.createRadialGradient(128,128,62,128,128,126);
-  grad.addColorStop(0,'#9d6a39');grad.addColorStop(.30,'#b58e4c');
-  grad.addColorStop(.65,'#c2a76a');grad.addColorStop(.87,'#886632');grad.addColorStop(1,'#332e28');
-  ctx.fillStyle='#332e28';ctx.fillRect(0,0,256,256);
-  ctx.fillStyle=grad;ctx.beginPath();ctx.arc(128,128,124,0,Math.PI*2);ctx.fill();
-  for(let k=0;k<190;k++){const a=k*Math.PI*2/190;ctx.strokeStyle=k%4===0?'#72502755':'#efcf8d55';ctx.lineWidth=.9;ctx.beginPath();ctx.moveTo(128+Math.cos(a)*69,128+Math.sin(a)*69);ctx.lineTo(128+Math.cos(a+.016)*119,128+Math.sin(a+.016)*119);ctx.stroke()}
-  // Round, relaxed indoor pupils and a subtle softbox highlight.
-  ctx.fillStyle='#161b1c';ctx.beginPath();ctx.ellipse(128,128,80,81,0,0,Math.PI*2);ctx.fill();
-  ctx.fillStyle='#ffffffda';ctx.beginPath();ctx.ellipse(91,88,21,15,-.32,0,Math.PI*2);ctx.fill();
-  ctx.fillStyle='#ffffff75';ctx.beginPath();ctx.ellipse(156,166,6,5,0,0,Math.PI*2);ctx.fill();
-  const eyes=new THREE.CanvasTexture(canvas); eyes.colorSpace=THREE.SRGBColorSpace;eyes.flipY=false;
-  const honey=col('#ce995d'),cream=col('#f4e8d2'),peach=col('#d9b08a');
+  const honey=col('#858589'),cream=col('#f5eadc'),peach=col('#bd9b7f');
   const furParts=[];
   root.traverse(o=>{
     if(!o.isSkinnedMesh)return;
     const g=o.geometry,p=g.attributes.position;
     if(!p)return;const name=o.material.name,c=g.attributes.color;
+    // The CC0 sculpt replaces the old adult-tabby face entirely.
+    if(['Eye_Gold','Nose_Pink','Whisker'].includes(name)){o.visible=false;return;}
+
     for(let i=0;i<p.count;i++){
       const x0=p.getX(i),y0=p.getY(i),z0=p.getZ(i);
       let x=x0,y=y0,z=z0;
-      // Consistent deformation across socket, nose, whisker and body vertices.
-      const head=smooth(.127,.182,z0)*smooth(.16,.224,y0);
-      const cheek=1-smooth(.265,.303,y0);
-      x*=1+head*(.35+.16*cheek);
-      y+=head*(y0-.250)*.16;
-      // Shorter kitten muzzle, not a long wildcat snout.
-      z-=head*Math.max(0,z0-.222)*.36;
-      if(y0>.297&&z0>.139){y-=smooth(.297,.335,y0)*.013;x*=1-.09*smooth(.298,.333,y0)}
-      const torso=(1-head)*smooth(-.19,-.09,z0);
-      x*=1+.34*torso;
-      // Slightly larger little paws and softer silhouette, retaining feet on floor.
-      x+=(x0-Math.sign(x0)*.027)*.13*(1-smooth(.02,.065,y0))*(1-smooth(.065,.12,Math.abs(x0)));
-      if(name==='Eye_Gold'){
-        const cx=Math.sign(x0||1)*.0298,cy=.265;
-        x=cx+(x-cx)*.91;
-        y=cy+(y-cy)*1.38;
-        z+=.0039;
+      // A compact, round-cheeked kitten instead of the elongated adult tabby.
+      // Scale in the binding pose, preserving the original skeletal animations.
+      const head=smooth(.110,.176,z0)*smooth(.168,.228,y0);
+      const cheek=(1-smooth(.260,.300,y0))*smooth(.203,.237,y0);
+      const forehead=smooth(.263,.300,y0)*(1-smooth(.30,.33,y0));
+      x*=1+head*(.23+.26*cheek+.13*forehead);
+      y+=head*(y0-.246)*.31;
+      // A slightly forward forehead and recessed muzzle make a rounded profile.
+      z+=head*.012*forehead;
+      z-=head*Math.max(0,z0-.218)*.49;
+      const ear=smooth(.297,.328,y0)*smooth(.125,.169,z0);
+      y-=.007*ear;x*=1-.09*ear;
+      const torso=(1-head)*smooth(-.21,-.09,z0);
+      x*=1+.48*torso;
+      // Round little feet with a less lanky silhouette.
+      const paw=(1-smooth(.023,.065,y0))*(1-smooth(.065,.12,Math.abs(x0)));
+      x+=(x0-Math.sign(x0)*.027)*.25*paw;
+      if(name==='Fur'){
+        const core=smooth(.12,.17,z0)*smooth(.19,.23,y0);
+        // Preserve a closed neck, collapsing the old head into the new head's interior.
+        x*=1-.44*core;y=THREE.MathUtils.lerp(y,.237,.66*core);z=THREE.MathUtils.lerp(z,.181,.61*core);
       }
       p.setXYZ(i,x,y,z);
       if(name==='Fur'&&c){
@@ -53,21 +47,30 @@ export function styleKitten(root) {
         const bib=smooth(.078,.142,z0)*(1-smooth(.178,.245,y0))*(1-smooth(.03,.06,Math.abs(x0)));
         const socks=1-smooth(.032,.057,y0);
         const belly=(1-smooth(.136,.19,y0))*smooth(-.13,-.08,z0)*(1-smooth(.04,.07,Math.abs(x0)));
-        const whiten=Math.max(chin*.87,blaze*.65,bib*.93,socks*.96,belly*.58);
+        const muzzle=smooth(.203,.236,z0)*(1-smooth(.246,.267,y0));
+        const whiten=Math.max(chin*.92,muzzle*.87,blaze*.74,bib*.98,socks*.99,belly*.76);
         const color=new THREE.Color(c.getX(i),c.getY(i),c.getZ(i));
         // Tone down the heavy dark tiger bands; keep the orange tabby pattern.
-        const softened=color.lerp(honey,.61).lerp(peach,.09).lerp(cream,whiten);
+        const calico=.5+.5*Math.sin(x0*27+z0*35-y0*24+Math.sin(z0*52)*1.8);
+        const softened=color.lerp(honey,.92).lerp(peach,smooth(.68,.95,calico)*.65).lerp(cream,whiten);
         c.setXYZ(i,softened.r,softened.g,softened.b);
       }
     }
     p.needsUpdate=true;g.computeVertexNormals();g.computeBoundingBox();g.computeBoundingSphere();
     if(name==='Fur'){
       if(c)c.needsUpdate=true;
-      o.material.roughness=.92;
-      if(o.material.normalScale)o.material.normalScale.set(.85,.85);
+      o.material.roughness=.93;
+      // Keep the artist's directional coat detail but soften dark adult-tabby stripes.
+      const original=o.material.map;
+      if(original?.image){
+        const image=original.image,cv=document.createElement('canvas');cv.width=Math.min(image.width,1024);cv.height=Math.min(image.height,1024);
+        const cx=cv.getContext('2d');cx.drawImage(image,0,0,cv.width,cv.height);
+        cx.fillStyle='rgba(228,223,214,.82)';cx.fillRect(0,0,cv.width,cv.height);
+        const map=new THREE.CanvasTexture(cv);map.colorSpace=THREE.SRGBColorSpace;map.flipY=original.flipY;map.wrapS=original.wrapS;map.wrapT=original.wrapT;o.material.map=map;
+      }
+      if(o.material.normalScale)o.material.normalScale.set(.70,.70);
       furParts.push(o);
-    } else if(name==='Eye_Gold') {o.material.map=eyes;o.material.roughness=.19;o.material.clearcoat=.48;o.material.needsUpdate=true;}
-    else if(name==='Whisker'){o.material.color.set('#e8ddd0');o.material.roughness=.7}
+    }
   });
   for(const coat of furParts)addHair(coat);
 }
@@ -86,7 +89,7 @@ function addHair(coat) {
   const append=(point,co,idx)=>{positions.push(point.x,point.y,point.z);colors.push(co.r,co.g,co.b);for(const k of weightKeys){joints.push(si[k](idx));weights.push(sw[k](idx))}};
   // One fine tapered strand strip per sampled triangle. Weight to its nearest vertex,
   // which moves it with the original armature instead of billboarding it.
-  for(let step=0;step<12500;step++){
+  for(let step=0;step<18000;step++){
     const tri=Math.floor(rand()*count)*3,ia=indices[tri],ib=indices[tri+1],ic=indices[tri+2];
     let a=rand(),b=rand();if(a+b>1){a=1-a;b=1-b}const d=1-a-b;
     q.copy(v(ia,p)).multiplyScalar(a).addScaledVector(v(ib,p),b).addScaledVector(v(ic,p),d);
@@ -95,18 +98,18 @@ function addHair(coat) {
     // No fur over the nose/eye openings. Longer at cheeks and the fluffy tail.
     if(q.z>.180&&q.y>.225&&q.y<.305&&normal.z>.14)continue;
     const head=smooth(.12,.18,q.z)*smooth(.195,.245,q.y);
-    const length=(.0029+.0041*head+.0017*(1-smooth(-.2,-.1,q.z)))*(.65+.65*rand());
+    const length=(.0029+.0021*head+.0015*(1-smooth(-.2,-.1,q.z)))*(.68+.50*rand());
     tangent.set(rand()-.5,rand()-.5,rand()-.5).cross(normal).normalize();
     if(tangent.lengthSq()<.5)continue;
     along.copy(normal).multiplyScalar(.78).addScaledVector(tangent,.27).addScaledVector(temp.set(0,-.42,-.22),.5).normalize().multiplyScalar(length);
-    const width=.00026+.00030*rand(),idx=a>b&&a>d?ia:b>d?ib:ic;
+    const width=.00012+.00016*rand(),idx=a>b&&a>d?ia:b>d?ib:ic;
     const color=new THREE.Color(c.getX(ia)*a+c.getX(ib)*b+c.getX(ic)*d,c.getY(ia)*a+c.getY(ib)*b+c.getY(ic)*d,c.getZ(ia)*a+c.getZ(ib)*b+c.getZ(ic)*d);
-    color.multiplyScalar(.92+.14*rand());
+    color.multiplyScalar(.98+.03*rand()).multiplyScalar(.80);
     const base=q.clone().addScaledVector(normal,-.00055);
     const tip=q.clone().add(along);
     append(base.clone().addScaledVector(tangent,-width),color,idx);
     append(base.clone().addScaledVector(tangent,width),color,idx);
-    append(tip,color.clone().lerp(new THREE.Color('#eed5b0'),.035),idx);
+    append(tip,color.clone().lerp(new THREE.Color('#d8c6b3'),.025),idx);
   }
   const hairGeometry=new THREE.BufferGeometry();
   hairGeometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));

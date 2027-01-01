@@ -28,6 +28,7 @@ with sync_playwright() as p:
   page.wait_for_timeout(600)
   print('width',width,'ready',page.locator('body').get_attribute('data-render-mode'),'skins',page.locator('body').get_attribute('data-skin-count'),'clips',page.locator('body').get_attribute('data-clips'), 'canvas',page.locator('canvas').count(),'photo',page.locator('.fallbackCat').count(), 'overflow',page.evaluate('document.documentElement.scrollWidth>innerWidth'))
   assert page.locator('canvas').count()==1 and page.locator('.fallbackCat').count()==0
+  assert int(page.locator('body').get_attribute('data-head-mesh'))>=1
   assert page.locator('body').get_attribute('data-skin-count') and int(page.locator('body').get_attribute('data-skin-count'))>=6
   assert page.locator('body').get_attribute('data-clips')=='Idle,Walk,Trot,Run,Sit,Meow' or set(page.locator('body').get_attribute('data-clips').split(','))=={'Idle','Walk','Trot','Run','Sit','Meow'}
   assert not page.evaluate('document.documentElement.scrollWidth>innerWidth')
