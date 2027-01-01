@@ -39,6 +39,7 @@ add('Chest',(0,-.3,5.85),(0,1.7,6.1),'Spine')
 add('Neck1',(0,1.7,6.1),(0,2.7,6.85),'Chest')
 add('Neck2',(0,2.7,6.85),(0,3.35,7.65),'Neck1')
 add('Head',(0,3.35,7.65),(0,5.25,7.6),'Neck2')
+for side,sg in [('L',1),('R',-1)]:add('Ear_'+side,(1.44*sg,3.65,9.08),(2.05*sg,4.13,10.30),'Head')
 for s,sg in [('L',1),('R',-1)]:
  x=sg
  add('Front_Upper_'+s,(1.65*x,1.5,5.45),(1.78*x,1.18,3.3),'Chest')
@@ -70,7 +71,7 @@ for v in body.data.vertices:
  if not old:
   score={}
   for n,(a,b,_) in raw.items():
-   if n=='Root':continue
+   if n=='Root' or n.startswith('Ear_'):continue
    d=distance(p,a,b);score[n]=math.exp(-d*d/.85)
   old=score
  # L/R isolation on lower legs: cannot stretch through another paw.
@@ -85,6 +86,10 @@ for v in body.data.vertices:
  head=smooth(2.1,3.35,y)*smooth(5.2,6.6,z)
  if head>0:
   old={n:w*(1-head) for n,w in old.items()};old['Head']=old.get('Head',0)+head
+ # Ears are part of the original continuous coat. Reweight only the pinna tips.
+ ear=smooth(8.92,9.78,z)*smooth(1.10,1.88,abs(x))*smooth(2.0,3.25,y)
+ if ear>0:
+  old={n:w*(1-ear) for n,w in old.items()};n='Ear_'+('L' if x>0 else 'R');old[n]=old.get(n,0)+ear
  # Keep tail tip away from hips, do a clean segment-distance blend.
  tailmask=smooth(4.35,5.3,-y)*smooth(6.45,8,z)
  if tailmask>0:
@@ -123,6 +128,50 @@ for o in eyes:
  for lp in o.data.loops:
   v=P(o.data.vertices[lp.vertex_index].co);x,y,z=v;cx=.736 if x>0 else -.736
   uv.data[lp.index].uv=(.5+(x-cx)/.70,.5+(z-7.587)/.70)
+# Closing lids: deform the actual eyelid rim and convex iris geometry together.
+# The source has a regular ring of vertices around both eye sockets. The
+# deformation is restricted to the front facial surface and fades before the cheeks.
+for o in [body]+eyes:
+ o.shape_key_add(name='Basis')
+ blink=o.shape_key_add(name='Blink')
+ for v in o.data.vertices:
+  x,y,z=P(v.co);cx=.736 if x>0 else -.736;cz=7.587
+  dx,dz=x-cx,z-cz
+  if o==body:
+   r=math.sqrt((dx/.99)**2+(dz/.92)**2)
+   strength=(1-smooth(.36,.79,r))*smooth(4.35,4.82,y)
+   # Upper lid comes down farther than the lower lid.
+   closeZ=cz-.075
+   newZ=z+(closeZ-z)*strength*.96
+   blink.data[v.index].co=T((x,y,newZ))
+  else:
+   # As the fur-lined lids meet, the iris narrows to a dark seam.
+   blink.data[v.index].co=T((x,y-.045,cz-.075+dz*.065))
+ blink.value=0
+# Fine real whisker tubes grown from the source's muzzle, tapered and bound
+# to the Head joint. At typical phone viewing distance these remain subtle.
+verts=[];faces=[]
+for sg in (-1,1):
+ for i in range(6):
+  a=Vector((sg*(.64+i*.061),5.53-i*.043,6.74+i*.064))
+  b=Vector((sg*(2.39+i*.075),4.92-i*.065,6.47+i*.175))
+  start=len(verts);segments=9;ring=4
+  for j in range(segments+1):
+   t=j/segments;p=a.lerp(b,t);p.y+=.17*sin(pi*t);p.z+=.12*sin(pi*t)
+   direction=(b-a).normalized();u=direction.cross(Vector((0,0,1))).normalized();v=direction.cross(u).normalized()
+   rad=.019*(1-t*.92)
+   for k in range(ring):
+    angle=(2*pi*k)/ring;verts.append(T(p+(u*cos(angle)+v*sin(angle))*rad))
+  for j in range(segments):
+   for k in range(ring):
+    a0=start+j*ring+k;b0=start+j*ring+(k+1)%ring;c0=b0+ring;d0=a0+ring
+    faces.append((a0,b0,c0,d0))
+wd=bpy.data.meshes.new('Whisker strands');wd.from_pydata(verts,[],faces);wd.update()
+whisk=bpy.data.objects.new('Kitten whiskers',wd);bpy.context.collection.objects.link(whisk);whisk.parent=rig
+wm=bpy.data.materials.new('Natural ivory whiskers');wm.diffuse_color=(.68,.64,.55,1);wm.use_nodes=True
+bs=wm.node_tree.nodes.get('Principled BSDF');bs.inputs['Base Color'].default_value=(.68,.64,.55,1);bs.inputs['Roughness'].default_value=.72
+wd.materials.append(wm);g=whisk.vertex_groups.new(name='Head');g.add(list(range(len(verts))),1,'REPLACE')
+mod=whisk.modifiers.new('Kitten skeleton','ARMATURE');mod.object=rig;objs.append(whisk)
 # Animate the rig. Each clip preserves the same single continuous coat + eye skin.
 rest={b.name:b.matrix_local.copy() for b in rigdat.bones}
 def restpose():return {n:m.copy() for n,m in rest.items()}
@@ -139,12 +188,13 @@ def local_clip_pose(kind,t):
  # and then solve each pair of leg segments with fixed lengths.
  p=restpose();cycle=2*pi*t
  walking=kind in ('Walk','Trot','Run')
- seated=kind in ('Sit','Doze','Groom','Pet')
+ seated=kind in ('Sit','Groom','Pet')
+ resting=kind=='Doze'
  eating=kind=='Eat'
  bodybob=.08*sin(2*cycle) if walking else .045*sin(cycle)
  # torso pitch: hips sit lower while front paws remain grounded
- hipd=Vector((0,0,bodybob- (2.35 if seated else 0)))
- chestd=Vector((0,0,bodybob-.56 if eating else bodybob-.25 if seated else bodybob))
+ hipd=Vector((0,0,bodybob- (2.93 if resting else 2.35 if seated else 0)))
+ chestd=Vector((0,0,bodybob-2.82 if resting else bodybob-.56 if eating else bodybob-.25 if seated else bodybob))
  for n,f in [('Hips',0),('Spine',.45),('Chest',.85)]:
   h,tail,_=raw[n];h=h+hipd.lerp(chestd,f);tail=tail+hipd.lerp(chestd,min(1,f+.45))
   p[n]=target(n,h,tail)
@@ -152,13 +202,22 @@ def local_clip_pose(kind,t):
  neckbase=pose_point('Chest',raw['Neck1'][0],p)
  rot=(-1.13+.045*sin(cycle*2) if eating else .12 if seated else .06*sin(cycle))
  if kind=='Groom':rot=-.36+.10*sin(cycle*2)
- if kind=='Doze':rot=-.34+.025*sin(cycle)
+ if kind=='Doze':rot=-.26+.018*sin(cycle)
  if kind=='Meow':rot=.12+.10*sin(cycle)
  if kind=='Pet':rot=.08+.13*sin(cycle)
  prev=neckbase
+ yaw=(.27+.06*sin(cycle)) if kind=='Groom' else 0
  for n in ('Neck1','Neck2','Head'):
   a,b,_=raw[n];d=b-a;d=rotate_about(d,Vector((0,0,0)),rot*(.85 if n!='Head' else .58))
+  if yaw:d=Vector((d.x*cos(yaw)-d.y*sin(yaw),d.x*sin(yaw)+d.y*cos(yaw),d.z))
   tail=prev+d;p[n]=target(n,prev,tail);prev=tail
+ # Small independent ear rotations follow the head and signal attention.
+ for side,sg in [('L',1),('R',-1)]:
+  n='Ear_'+side;a,b,_=raw[n];h=pose_point('Head',a,p);tail=pose_point('Head',b,p);d=tail-h
+  flick=(.06*sin(cycle+sg*.7) if kind in ('Idle','Pet','Meow') else .025*sin(cycle+sg))
+  if resting:flick=-.12
+  d.x+=sg*flick;d.y+=flick*.45
+  p[n]=target(n,h,h+d.normalized()*(b-a).length)
  # Two-link analytic IK. Knees/elbows stay toward anatomically correct bend.
  def ik(a,c,l1,l2,knee_dir):
   d=c-a;dist=d.length
@@ -182,13 +241,14 @@ def local_clip_pose(kind,t):
     if ph<stance:dy=stride*(.5-ph/stance)
     else:
      u=(ph-stance)/(1-stance);dy=stride*(-.5+u);lift=(.90 if kind=='Walk' else 1.20 if kind=='Trot' else 1.55)*sin(pi*u)
-   if seated and not front:dy=1.0
+   if (seated or resting) and not front:dy=1.0
+   if resting and front:dy=1.10
    foot=pa+Vector((0,dy,lift))
    if front:
     goal=foot; l1=(b0-a0).length;l2=(c0-b0).length
    else:
     hockDelta=raw['Hind_Pastern_'+side][1]-raw['Hind_Pastern_'+side][0]
-    if seated:hockDelta=Vector((0,.55,-.78))
+    if seated or resting:hockDelta=Vector((0,.55,-.78))
     goal=foot-hockDelta
     l1=(b0-a0).length;l2=(c0-b0).length
    knee,end=ik(upperHead,goal,l1,l2,Vector((0,-1 if front else 1,0)))
@@ -200,7 +260,9 @@ def local_clip_pose(kind,t):
  # Tail follows the hips with a soft lateral wave, articulated segment by segment.
  prev=pose_point('Hips',raw['Tail1'][0],p)
  for i in range(1,6):
-  n='Tail'+str(i);a,b,_=raw[n];d=b-a;d.x+=.16*sin(cycle+i*.6)*(i/2);d=d.normalized()*(b-a).length
+  n='Tail'+str(i);a,b,_=raw[n];d=b-a;d.x+=.16*sin(cycle+i*.6)*(i/2)
+  if resting:d=Vector(((.10,.16,.25,.55,.85)[i-1],(-.78,-.72,-.46,-.32,.05)[i-1],(-.64,-.67,-.83,-.64,-.22)[i-1]))
+  d=d.normalized()*(b-a).length
   tail=prev+d;p[n]=target(n,prev,tail);prev=tail
  return p
 # Export named NLA clips for Three.js.AnimationMixer.

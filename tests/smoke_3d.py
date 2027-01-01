@@ -29,13 +29,19 @@ with sync_playwright() as p:
   print('width',width,'ready',page.locator('body').get_attribute('data-render-mode'),'skins',page.locator('body').get_attribute('data-skin-count'),'clips',page.locator('body').get_attribute('data-clips'), 'canvas',page.locator('canvas').count(),'photo',page.locator('.fallbackCat').count(), 'overflow',page.evaluate('document.documentElement.scrollWidth>innerWidth'))
   assert page.locator('canvas').count()==1 and page.locator('.fallbackCat').count()==0
   assert page.locator('body').get_attribute('data-coherent-kitten')=='true'
-  assert page.locator('body').get_attribute('data-skin-count') and int(page.locator('body').get_attribute('data-skin-count'))>=2
+  assert page.locator('body').get_attribute('data-blink-targets')=='2'
+  assert page.locator('body').get_attribute('data-ear-bones')=='2'
+  assert page.locator('body').get_attribute('data-skin-count') and int(page.locator('body').get_attribute('data-skin-count'))>=3
   assert set(page.locator('body').get_attribute('data-clips').split(','))=={'Idle','Walk','Trot','Run','Sit','Meow','Eat','Groom','Doze','Pet'}
   assert not page.evaluate('document.documentElement.scrollWidth>innerWidth')
   page.screenshot(path=str(base/'test-output'/f'kitten-3d-{width}.png'))
   if width==390:
    page.locator('#camera').click();page.wait_for_timeout(1400)
    page.screenshot(path=str(base/'test-output'/'kitten-3d-close.png'))
+   page.wait_for_function("Number(document.body.dataset.blinkCount)>0",timeout=15000)
+   page.wait_for_function("Number(document.body.dataset.blink)>.65",timeout=15000)
+   page.wait_for_function("Number(document.body.dataset.blink)<.15",timeout=10000)
+   print('actual morph blink closes and reopens')
    before=page.locator('#treats').inner_text();print('treat before',before)
    page.locator('#feed').click();assert '2회' in page.locator('#treats').inner_text()
    page.wait_for_function("['Walk','Trot','Run'].includes(document.body.dataset.animation)",timeout=20000)
@@ -47,6 +53,9 @@ with sync_playwright() as p:
    page.wait_for_function("!document.getElementById('feed').disabled",timeout=35000)
    print('feed complete',page.locator('#h-val').inner_text(),page.locator('#treats').inner_text())
    page.locator('#cuddle').click()
+   page.wait_for_function("document.body.dataset.behavior==='petted' && Number(document.body.dataset.blink)>.80",timeout=35000)
+   page.screenshot(path=str(base/'test-output'/'kitten-3d-affection-blink.png'))
+   print('affection slow blink verified')
    page.wait_for_function("!document.getElementById('cuddle').disabled",timeout=35000)
    page.screenshot(path=str(base/'test-output'/'kitten-3d-cuddle.png'))
    page.reload();page.wait_for_function("document.body.dataset.ready==='true'",timeout=45000)
@@ -68,10 +77,10 @@ with sync_playwright() as p:
    page.screenshot(path=str(base/'test-output'/'kitten-3d-groom.png'))
    assert page.locator('body').get_attribute('data-safe-position')=='true'
    page.evaluate("Math.random=()=>0.3")
-   page.wait_for_function("document.body.dataset.behavior==='doze'",timeout=50000)
+   page.wait_for_function("document.body.dataset.behavior==='doze' && Number(document.body.dataset.blink)>.90",timeout=50000)
    page.screenshot(path=str(base/'test-output'/'kitten-3d-doze.png'))
    assert page.locator('body').get_attribute('data-safe-position')=='true'
-   print('autonomous grooming and seated doze verified')
+   print('autonomous grooming and crouched eyes-closed doze verified')
   page.close()
  browser.close()
  browser=p.chromium.launch(executable_path=exe,args=args+['--disable-webgl'],env=env,headless=True)

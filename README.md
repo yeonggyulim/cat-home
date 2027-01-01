@@ -19,7 +19,7 @@ The old adult-cat eye, nose and whisker meshes are hidden. The face and ears are
 
 ## Continuous whole-body kitten — 2027-01-02
 
-The prior grafted head and adult tabby body are no longer used. The replacement is **Kitten** by [FainoDS](https://sketchfab.com/3d-models/4ae3704cd65b423ab994545988d4db1a), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), optimized for web by paprika3D. The source artist's coherent kitten anatomy and textured coat are preserved; new 26-joint skeleton, controlled normalized vertex weights, curved-eye iris material, and ten clips made for the app. A procedural two-link leg solver drives the exported animation poses. See source-assets/CREDITS.md; actual source GLB preserved. The current seated/groom/rest clips remain early approximations, not a final realistic full-body sleep or mouth/blink animation.
+The prior grafted head and adult tabby body are no longer used. The replacement is **Kitten** by [FainoDS](https://sketchfab.com/3d-models/4ae3704cd65b423ab994545988d4db1a), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), optimized for web by paprika3D. The source artist's coherent kitten anatomy and textured coat are preserved; new 26-joint skeleton, controlled normalized vertex weights, curved-eye iris material, and ten clips made for the app. A procedural two-link leg solver drives the exported animation poses. See source-assets/CREDITS.md; actual source GLB preserved. At this initial stage, seated/groom/rest clips were early approximations; the next revision adds actual blink morphs and a lowered resting pose.
 
 Rebuild the model with Node, npm ci, Pillow, Blender 4.3+:
 ```
@@ -27,3 +27,9 @@ node scripts/decode-kitten-meshopt.mjs source-assets/fainods-kitten-meshopt.glb 
 python scripts/convert-kitten-textures.py /tmp/kitten-decoded.glb /tmp/kitten-plain.glb
 blender -b -P scripts/rig-full-kitten.py -- /tmp/kitten-plain.glb public/assets/kitten-full.glb
 ```
+
+## Expressive kitten and softer room — 2027-01-02
+
+The same coherent FainoDS whole-body sculpt is retained. The new exported GLB has 28 joints (including two ear joints), the continuous coat and curved eyes share two actual 3D eyelid/iris morph targets named `Blink`, and fine tapered 3D whisker strands are attached to the head skeleton. Random short blinks, slower affectionate blinks during petting and sustained closed eyes while resting use those morph targets after skeletal animation. The rest clip lowers the chest and haunches, bends all four legs and lowers the segmented tail; it is a better crouched resting approximation, not a fully curled sleep motion. Grooming includes a lateral turn of the neck. The room now has subtle procedural wood and textile materials, rounded cushions, day/night light and a floor-contact shadow plus height-aware feet placement, including on the rug. No image-based cat or flat sprite is used.
+
+Regression checks inspect normalized skin weights, ear animation and eyelid/iris deltas, verify a live blink closes and reopens and eyes close during the rest phase, and exercise feeding, walking, ball chase, petting and saved state on mobile-sized WebGL.
