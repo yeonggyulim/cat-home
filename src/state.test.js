@@ -1,0 +1,5 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {init,refresh,callChance,action,level} from './state.js';
+test('daily free supplies reset, no penalty after prolonged absence',()=>{let s=init(new Date('2026-12-30T01:00:00').getTime());s.treats=0;s.toys=0;const n=refresh(s,new Date('2027-01-01T01:00:00').getTime());assert.equal(n.treats,3);assert.equal(n.toys,3);assert.ok(n.h>=0);assert.ok(n.p>=0)});
+test('feeding gives satiety, consumes exactly one daily treat',()=>{let s=init();let a=action(s,'feed');assert.equal(a.s.treats,2);assert.equal(a.s.h,100);let n=action({...s,treats:0},'feed');assert.equal(n.s.h,s.h);assert.equal(n.s.treats,0)});
+test('play raises fun, uses toy; top bond always responds',()=>{let s=init();let a=action(s,'play');assert.equal(a.s.toys,2);assert.equal(a.s.p,100);assert.equal(callChance({...s,b:90,h:0,p:0}),1);assert.equal(level({...s,b:100}),5);assert.equal(action({...s,b:90,h:0,p:0},'call',()=>.9999).motion,'approach')});
+test('refusal explains hunger or boredom',()=>{let s=init();assert.match(action({...s,h:10},'call',()=>1).text,/배가 고픈/);assert.match(action({...s,p:10},'call',()=>1).text,/심심/)});
