@@ -1,0 +1,10 @@
+{
+  "modelScale": 1.38,
+  "sourceUnit": 0.031,
+  "fps": 30,
+  "gaits": {
+    "Walk": {"frames": 32, "stride": 2.10, "stance": 0.68, "lift": 0.73, "crouch": 0.30, "contacts": {"Hind_Paw_R": 0, "Front_Paw_R": 0.25, "Hind_Paw_L": 0.5, "Front_Paw_L": 0.75}},
+    "Trot": {"frames": 22, "stride": 2.75, "stance": 0.55, "lift": 1.12, "crouch": 0.42, "contacts": {"Hind_Paw_R": 0, "Front_Paw_L": 0, "Hind_Paw_L": 0.5, "Front_Paw_R": 0.5}},
+    "Run": {"frames": 18, "stride": 3.20, "stance": 0.34, "lift": 1.52, "crouch": 0.60, "contacts": {"Hind_Paw_R": 0, "Hind_Paw_L": 0.10, "Front_Paw_R": 0.55, "Front_Paw_L": 0.65}}
+  }
+}

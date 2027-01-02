@@ -1,9 +1,11 @@
-import bpy,math,sys,numpy as np
+import bpy,math,sys,json,numpy as np
+from pathlib import Path
 from mathutils import Vector,Quaternion,Matrix
 from math import sin,cos,pi
 ARGS=sys.argv[sys.argv.index('--')+1:]
 INPUT,OUTPUT=ARGS[:2]
-S=.031
+GAIT=json.loads((Path(__file__).resolve().parents[1]/"src/gait-profile.json").read_text())
+S=GAIT["sourceUnit"]
 def T(p):return Vector((-p[0]*S,-p[1]*S,p[2]*S))
 def P(p):return Vector((-p[0]/S,-p[1]/S,p[2]/S))
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -191,10 +193,16 @@ def local_clip_pose(kind,t):
  seated=kind in ('Sit','Groom','Pet')
  resting=kind=='Doze'
  eating=kind=='Eat'
- bodybob=.08*sin(2*cycle) if walking else .045*sin(cycle)
+ gait=GAIT['gaits'].get(kind)
+ # Keep paws reachable at contact by slightly lowering the torso; the
+ # gallop uses separate fore/hind compression rather than a sped-up walk.
+ bodybob=(.065*sin(2*cycle) if kind=='Walk' else .10*sin(2*cycle) if kind=='Trot' else .19*sin(cycle)) if walking else .045*sin(cycle)
+ crouch=gait['crouch'] if walking else 0
+ hipCompression=.13*sin(cycle) if kind=='Run' else 0
+ chestCompression=-.13*sin(cycle) if kind=='Run' else 0
  # torso pitch: hips sit lower while front paws remain grounded
- hipd=Vector((0,0,bodybob- (2.93 if resting else 2.35 if seated else 0)))
- chestd=Vector((0,0,bodybob-2.82 if resting else bodybob-.56 if eating else bodybob-.25 if seated else bodybob))
+ hipd=Vector((0,0,bodybob-crouch+hipCompression- (2.93 if resting else 2.35 if seated else 0)))
+ chestd=Vector((0,0,bodybob-2.82 if resting else bodybob-.56 if eating else bodybob-.25 if seated else bodybob-crouch+chestCompression))
  for n,f in [('Hips',0),('Spine',.45),('Chest',.85)]:
   h,tail,_=raw[n];h=h+hipd.lerp(chestd,f);tail=tail+hipd.lerp(chestd,min(1,f+.45))
   p[n]=target(n,h,tail)
@@ -232,15 +240,19 @@ def local_clip_pose(kind,t):
    prefix='Front' if front else 'Hind';upper=prefix+'_Upper_'+side;lower=prefix+'_Lower_'+side;paw=prefix+'_Paw_'+side
    a0,b0,_=raw[upper];b0,c0,_=raw[lower];pa,pe,_=raw[paw]
    upperHead=pose_point(raw[upper][2],a0,p)
-   # four-beat outward walk; diagonal trot with a quicker lift
-   ph=(t+(0 if front and side=='L' else .50 if front else .25 if side=='R' else .75))%1
-   stride={'Walk':2.10,'Trot':2.75,'Run':3.4}.get(kind,0)
+   # Lateral-sequence four-beat walk, diagonal two-beat trot and
+   # asymmetrical gallop each have their own touchdown and stance.
+   # Stance travels back at constant velocity; swing floats forward.
    dy=lift=0
    if walking:
-    stance=.65 if kind=='Walk' else .55
+    ph=(t-gait['contacts'][paw])%1
+    stride=gait['stride'];stance=gait['stance']
     if ph<stance:dy=stride*(.5-ph/stance)
     else:
-     u=(ph-stance)/(1-stance);dy=stride*(-.5+u);lift=(.90 if kind=='Walk' else 1.20 if kind=='Trot' else 1.55)*sin(pi*u)
+     u=(ph-stance)/(1-stance)
+     # Ease the horizontal swing near touch-down and lift-off.
+     dy=stride*(-.5+u*u*(3-2*u))
+     lift=gait['lift']*sin(pi*u)**1.25
    if (seated or resting) and not front:dy=1.0
    if resting and front:dy=1.10
    foot=pa+Vector((0,dy,lift))
@@ -271,7 +283,7 @@ def addclip(name,duration,frames=25):
  act=bpy.data.actions.new(name);rig.animation_data.action=act
  prevQ={}
  for step in range(frames):
-  t=step/(frames-1);frame=1+round(t*duration*30)
+  t=step/(frames-1);frame=round(t*duration*30)
   mats=local_clip_pose(name,t)
   for n,(a,b,parent) in raw.items():
    local=rest[n] if not parent else rest[parent].inverted()@rest[n]
@@ -285,9 +297,11 @@ def addclip(name,duration,frames=25):
    b.keyframe_insert(data_path='scale',frame=frame,group=n)
  for fc in act.fcurves:
   for key in fc.keyframe_points:key.interpolation='LINEAR'
- rig.animation_data.action=None;track=rig.animation_data.nla_tracks.new();track.name=name;strip=track.strips.new(name,1,act);track.mute=True
+ rig.animation_data.action=None;track=rig.animation_data.nla_tracks.new();track.name=name;strip=track.strips.new(name,0,act);track.mute=True
 for n,d in [('Idle',2.4),('Walk',1.05),('Trot',.72),('Run',.58),('Sit',2.4),('Meow',1.4),('Eat',1.5),('Groom',1.9),('Doze',2.6),('Pet',1.8)]:
- addclip(n,d,25)
+ if n in GAIT['gaits']:
+  f=GAIT['gaits'][n]['frames'];addclip(n,f/GAIT['fps'],f+1)
+ else:addclip(n,d,25)
 # Reset bind pose; tracks are intentionally muted until export.
 for b in rig.pose.bones:b.matrix_basis=Matrix.Identity(4)
 for tr in rig.animation_data.nla_tracks:tr.mute=False

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import gaitProfile from './gait-profile.json';
 import {route,walkable,SPOTS,TARGETS} from './navigation.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -99,13 +100,13 @@ async function createWorld(){
  cyl(.14,.11,.2,-1.95,.665,-.25,mat('#bb7952'));for(let i=0;i<8;i++){const a=i*2.39;const l=oval(.07,.025,.19,-1.95+Math.cos(a)*.13,.87+(i%3)*.06,-.25+Math.sin(a)*.13,sage);l.rotation.set(.65,a,.3)}
  box(.44,.52,.04,.57,1.61,-1.76,wood);box(.36,.44,.05,.57,1.61,-1.73,white);oval(.095,.13,.016,.57,1.62,-1.69,green);
  // One coherent kitten mesh with a custom full-body skeleton; no grafted head or photo fallback.
- const gltf=await new GLTFLoader().loadAsync(import.meta.env.BASE_URL+'assets/kitten-full.glb?v=expressive-7');
+ const gltf=await new GLTFLoader().loadAsync(import.meta.env.BASE_URL+'assets/kitten-full.glb?v=gait-9');
  const cat=new THREE.Group(),body=gltf.scene;
  body.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false}});
  const blinkMeshes=[];body.traverse(o=>{if(o.morphTargetDictionary?.Blink!==undefined)blinkMeshes.push(o)});
- body.scale.setScalar(1.38);cat.add(body);scene.add(cat);cat.position.set(-.12,.035,.48);cat.rotation.y=.25;
+ body.scale.setScalar(gaitProfile.modelScale);cat.add(body);scene.add(cat);cat.position.set(-.12,.035,.48);cat.rotation.y=.25;
  const mixer=new THREE.AnimationMixer(body);const clips=Object.fromEntries(gltf.animations.map(a=>[a.name,mixer.clipAction(a)]));let cur='Idle';clips[cur].play();
- function anim(name,rate=1){if(!clips[name])name='Idle';if(name!==cur){const before=clips[cur],next=clips[name];next.reset().play();before.crossFadeTo(next,.25,false);cur=name}clips[cur].setEffectiveTimeScale(rate)}
+ function anim(name,rate=1){if(!clips[name])name='Idle';if(name!==cur){const before=clips[cur],next=clips[name];next.reset();if(gaitProfile.gaits[cur]&&gaitProfile.gaits[name])next.time=(before.time/before.getClip().duration)%1*next.getClip().duration;next.play();before.crossFadeTo(next,.18,false);cur=name}clips[cur].setEffectiveTimeScale(rate)}
  const ball=oval(.055,.055,.055,.6,.09,.2,pink);ball.visible=false;
  // A ring around the real ball makes its rolling direction readable.
  const stripe=new THREE.Mesh(new THREE.TorusGeometry(.054,.006,6,18),mat('#f6e1d2'));stripe.rotation.x=Math.PI/2;ball.add(stripe);stripe.scale.setScalar(1/.055);
@@ -128,8 +129,11 @@ async function createWorld(){
  function phase(next,sec,clip){mode=next;phaseStart=worldTime;timer=worldTime+sec;anim(clip)}
  function orient(y,fn){face=y;faceDone=fn;velocity=0;anim('Idle')}
  const gait=speed=>speed>.50?'Run':speed>.30?'Trot':'Walk';
- const gaitSpeed={Walk:.13,Trot:.28,Run:.44};
- function to(x,z,speed,fn){face=null;faceDone=null;const path=route(pos(),[x,z]);if(!path.length){complete();return false}legs=path;dest=new THREE.Vector3(...[legs[0][0],.035,legs[0][1]]);legs.shift();travelSpeed=speed;after=fn;anim(gait(speed),1);return true}
+ // A planted paw moves backwards exactly as far as the moving body
+ // advances. Use actual exported clip duration and the same rig parameters.
+ const gaitSpeed=Object.fromEntries(Object.entries(gaitProfile.gaits).map(([name,g])=>[name,g.stride*gaitProfile.sourceUnit*gaitProfile.modelScale/(g.stance*clips[name].getClip().duration)]));
+ function animateTravel(speed,moved,dt){const name=gait(speed);anim(name,dt>0?moved/dt/gaitSpeed[name]:0)}
+ function to(x,z,speed,fn){face=null;faceDone=null;const path=route(pos(),[x,z]);if(!path.length){complete();return false}legs=path;dest=new THREE.Vector3(...[legs[0][0],.035,legs[0][1]]);legs.shift();travelSpeed=speed;after=fn;anim(gait(speed),0);return true}
  function wait(sec,clip='Idle'){clearTravel();anim(clip);idleUntil=worldTime+sec;mode='idle'}
  function complete(){setLock(false);treats.visible=false;ball.visible=false;wait(3+Math.random()*3,'Sit');if(actionCamera&&!close)viewTarget={pos:new THREE.Vector3(.57,.53,1.50),target:new THREE.Vector3(0,.22,.38)};actionCamera=false;notice('가 편하게 앉아 쉬고 있어요.')}
  function roam(){
@@ -209,7 +213,7 @@ async function createWorld(){
  $('loading').hidden=true;$('loading').style.display='none';document.body.dataset.ready='true';document.body.dataset.renderMode='webgl-3d';document.body.dataset.clips=Object.keys(clips).join(',');document.body.dataset.coherentKitten=String(Boolean(body.getObjectByName('Kitten_continuous_coat')||body.getObjectByName('Kitten continuous coat')));document.body.dataset.skinCount=String(body.getObjectsByProperty('isSkinnedMesh',true).length);document.body.dataset.blinkTargets=String(blinkMeshes.length);document.body.dataset.earBones=String(['Ear_L','Ear_R'].filter(n=>body.getObjectByName(n)).length);renderUI();
  const clock=new THREE.Clock();let last=0;
  renderer.setAnimationLoop(()=>{
- const dt=Math.min(.15,clock.getDelta());if(document.hidden)return;worldTime+=dt;mixer.update(dt);
+ const dt=Math.min(.15,clock.getDelta());if(document.hidden)return;worldTime+=dt;
  if(dest){
    const dx=dest.x-cat.position.x,dz=dest.z-cat.position.z,dist=Math.hypot(dx,dz);
    if(dist<.018){
@@ -219,11 +223,14 @@ async function createWorld(){
    }else{
      const wanted=Math.atan2(dx,dz),turn=Math.atan2(Math.sin(wanted-angle),Math.cos(wanted-angle));
      angle+=turn*(1-Math.exp(-dt*7));cat.rotation.y=angle;
-     const speed=travelSpeed*Math.max(0,Math.cos(turn))*Math.min(1,.32+dist*5);
+     // Turn before advancing. The old root slid sideways while the
+     // model was still facing the previous waypoint.
+     const alignment=Math.max(0,Math.cos(turn)),headingGate=ease01((alignment-.42)/.58);
+     const speed=travelSpeed*headingGate*Math.min(1,.32+dist*5);
      velocity+=(speed-velocity)*(1-Math.exp(-dt*5));
-     const move=Math.min(dist,velocity*dt);
+     const move=Math.min(dist,velocity*headingGate*dt);
      cat.position.x+=dx/dist*move;cat.position.z+=dz/dist*move;
-     anim(gait(travelSpeed),Math.max(.25,Math.min(1.8,velocity/gaitSpeed[gait(travelSpeed)])));
+     animateTravel(travelSpeed,move,dt);
    }
  }else if(face!==null){
     const turn=Math.atan2(Math.sin(face-angle),Math.cos(face-angle));
@@ -238,6 +245,7 @@ async function createWorld(){
     else{const step=Math.min(d,dt*1.23);ball.position.x+=dx/d*step;ball.position.z+=dz/d*step;ball.rotation.x+=dz/d*step/.055;ball.rotation.z-=dx/d*step/.055}
     ball.position.y=.07+(ballPath.length?.028*Math.abs(Math.sin(worldTime*17)):0);
  }
+ mixer.update(dt);
  touchValue=THREE.MathUtils.lerp(touchValue,touching&&state.b>=30?1:0,1-Math.exp(-dt*5));updatePose();expression();
  const g=groundY(cat.position.x,cat.position.z);cat.position.y=g;shadow.position.set(cat.position.x,g+.0015,cat.position.z);shadow.rotation.z=-cat.rotation.y;
  if(viewTarget){const f=1-Math.exp(-dt*9);cam.position.lerp(viewTarget.pos,f);controls.target.lerp(viewTarget.target,f);if(cam.position.distanceTo(viewTarget.pos)<.025)viewTarget=null}
