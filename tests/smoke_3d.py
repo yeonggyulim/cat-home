@@ -32,7 +32,7 @@ with sync_playwright() as p:
   assert page.locator('body').get_attribute('data-blink-targets')=='2'
   assert page.locator('body').get_attribute('data-ear-bones')=='2'
   assert page.locator('body').get_attribute('data-skin-count') and int(page.locator('body').get_attribute('data-skin-count'))>=3
-  assert set(page.locator('body').get_attribute('data-clips').split(','))=={'Idle','Walk','Trot','Run','Sit','Meow','Eat','Groom','Doze','Pet'}
+  assert set(page.locator('body').get_attribute('data-clips').split(','))=={'Idle','Walk','Trot','Run','Sit','Meow','Eat','Groom','Doze','Pet','LieDown','WakeUp'}
   assert not page.evaluate('document.documentElement.scrollWidth>innerWidth')
   page.screenshot(path=str(base/'test-output'/f'kitten-3d-{width}.png'))
   if width==390:
@@ -80,7 +80,7 @@ with sync_playwright() as p:
    page.wait_for_function("document.body.dataset.behavior==='doze' && Number(document.body.dataset.blink)>.90",timeout=50000)
    page.screenshot(path=str(base/'test-output'/'kitten-3d-doze.png'))
    assert page.locator('body').get_attribute('data-safe-position')=='true'
-   print('autonomous grooming and crouched eyes-closed doze verified')
+   print('autonomous grooming and lowered eyes-closed doze verified')
   page.close()
  browser.close()
  browser=p.chromium.launch(executable_path=exe,args=args+['--disable-webgl'],env=env,headless=True)

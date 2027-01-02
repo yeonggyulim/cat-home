@@ -42,8 +42,8 @@ test('all skin weights and joint references are valid, normalized and finite',()
   });
  }
 });
-test('ten actual skeletal clips include articulated locomotion and body care',()=>{
- assert.deepEqual(new Set(gltf.animations.map(a=>a.name)),new Set(['Idle','Walk','Trot','Run','Sit','Meow','Eat','Groom','Doze','Pet']));
+test('twelve actual skeletal clips include articulated locomotion and body care',()=>{
+ assert.deepEqual(new Set(gltf.animations.map(a=>a.name)),new Set(['Idle','Walk','Trot','Run','Sit','Meow','Eat','Groom','Doze','Pet','LieDown','WakeUp']));
  for(const name of ['Walk','Trot','Run']){
   const a=gltf.animations.find(a=>a.name===name);
   for(const limb of ['Front_Upper_L','Front_Upper_R','Hind_Upper_L','Hind_Upper_R']){

@@ -74,7 +74,10 @@ async function createWorld(){
  const grain=surface('wood'),fabric=surface('fabric');green.map=fabric;green.needsUpdate=true;cream.map=fabric;cream.needsUpdate=true;pink.map=fabric;pink.needsUpdate=true;
  function planks(color){const m=mat(color);m.map=grain;return m}
  function contactShadow(){const cv=document.createElement('canvas');cv.width=cv.height=128;const cx=cv.getContext('2d');const rg=cx.createRadialGradient(64,64,4,64,64,62);rg.addColorStop(0,'rgba(36,27,19,.28)');rg.addColorStop(.47,'rgba(36,27,19,.18)');rg.addColorStop(1,'rgba(36,27,19,0)');cx.fillStyle=rg;cx.fillRect(0,0,128,128);const t=new THREE.CanvasTexture(cv);return new THREE.Mesh(new THREE.PlaneGeometry(.40,.63),new THREE.MeshBasicMaterial({map:t,transparent:true,depthWrite:false,color:0xffffff}));}
- function groundY(x,z){const q=((x-.3)/1.05)**2+((z-.05)/.69)**2;const a=THREE.MathUtils.smoothstep(q,.76,1.06);return THREE.MathUtils.lerp(.039,.009,a)}
+ function groundY(x,z){const q=((x-.3)/1.05)**2+((z-.05)/.69)**2;const a=THREE.MathUtils.smoothstep(q,.76,1.06);const floor=THREE.MathUtils.lerp(.039,.009,a);
+  const padEdge=Math.max(Math.abs(x-TARGETS.rest[0])/.41,Math.abs(z-TARGETS.rest[1])/.35);
+  return Math.max(floor,THREE.MathUtils.lerp(.041,.009,THREE.MathUtils.smoothstep(padEdge,.84,1.05)));
+ }
  const shadow=contactShadow();shadow.rotation.x=-Math.PI/2;scene.add(shadow);
  function box(w,h,d,x,y,z,m){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;scene.add(o);return o}
  function softBox(w,h,d,x,y,z,m,r=.045){const o=new THREE.Mesh(new RoundedBoxGeometry(w,h,d,3,Math.min(r,w/3,h/3,d/3)),m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;scene.add(o);return o}
@@ -91,6 +94,15 @@ async function createWorld(){
  const rugBorder=mat('#d3c3a5'),rugCenter=mat('#e6dcc8');rugBorder.map=fabric;rugCenter.map=fabric;oval(1.05,.016,.69,.3,.018,.05,rugBorder);oval(.94,.018,.60,.3,.021,.05,rugCenter);
  box(.66,.06,.55,-1.65,.06,-1.18,wood);cyl(.10,.1,.69,-1.65,.435,-1.18,mat('#b9a076'));box(.59,.09,.51,-1.65,.82,-1.18,cream);oval(.30,.065,.25,-1.65,.89,-1.18,pink);
  oval(.39,.10,.29,-1.58,.11,.75,pink);oval(.30,.062,.21,-1.58,.18,.75,cream);
+ // Low, accessible quilted rest pad at the safe walkable rest destination.
+ // Keep the raised bed out of the floor route until jumping is implemented.
+ const padBase=mat('#c2a08a'),padTop=mat('#e9d8bf');padBase.map=fabric;padTop.map=fabric;
+ const [restX,restZ]=TARGETS.rest;
+ softBox(.82,.026,.70,restX,.016,restZ,padBase,.012);
+ softBox(.77,.020,.65,restX,.031,restZ,padTop,.009);
+ const seam=mat('#cbbb9f');
+ for(let x=-.26;x<=.27;x+=.13)box(.004,.001,.57,restX+x,.0415,restZ,seam);
+ for(let z=-.21;z<=.22;z+=.14)box(.70,.001,.004,restX,.0415,restZ+z,seam);
  function bowl(x,z,col){cyl(.18,.135,.09,x,.057,z,mat(col,.5));cyl(.145,.145,.009,x,.107,z,dark)}
  bowl(1.53,.78,'#b7c6bb');bowl(1.62,1.21,'#d8b18a');oval(.13,.009,.13,1.62,.114,1.21,mat('#93b6c2',.28));
  const treats=new THREE.Group();scene.add(treats);const kibbleMat=mat('#75462b');
@@ -100,25 +112,27 @@ async function createWorld(){
  cyl(.14,.11,.2,-1.95,.665,-.25,mat('#bb7952'));for(let i=0;i<8;i++){const a=i*2.39;const l=oval(.07,.025,.19,-1.95+Math.cos(a)*.13,.87+(i%3)*.06,-.25+Math.sin(a)*.13,sage);l.rotation.set(.65,a,.3)}
  box(.44,.52,.04,.57,1.61,-1.76,wood);box(.36,.44,.05,.57,1.61,-1.73,white);oval(.095,.13,.016,.57,1.62,-1.69,green);
  // One coherent kitten mesh with a custom full-body skeleton; no grafted head or photo fallback.
- const gltf=await new GLTFLoader().loadAsync(import.meta.env.BASE_URL+'assets/kitten-full.glb?v=gait-9');
+ const gltf=await new GLTFLoader().loadAsync(import.meta.env.BASE_URL+'assets/kitten-full.glb?v=rest-10');
  const cat=new THREE.Group(),body=gltf.scene;
  body.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false}});
  const blinkMeshes=[];body.traverse(o=>{if(o.morphTargetDictionary?.Blink!==undefined)blinkMeshes.push(o)});
  body.scale.setScalar(gaitProfile.modelScale);cat.add(body);scene.add(cat);cat.position.set(-.12,.035,.48);cat.rotation.y=.25;
- const mixer=new THREE.AnimationMixer(body);const clips=Object.fromEntries(gltf.animations.map(a=>[a.name,mixer.clipAction(a)]));let cur='Idle';clips[cur].play();
+ const mixer=new THREE.AnimationMixer(body);const clips=Object.fromEntries(gltf.animations.map(a=>[a.name,mixer.clipAction(a)]));let cur='Idle';for(const n of ['LieDown','WakeUp']){clips[n].setLoop(THREE.LoopOnce,1);clips[n].clampWhenFinished=true}clips[cur].play();
  function anim(name,rate=1){if(!clips[name])name='Idle';if(name!==cur){const before=clips[cur],next=clips[name];next.reset();if(gaitProfile.gaits[cur]&&gaitProfile.gaits[name])next.time=(before.time/before.getClip().duration)%1*next.getClip().duration;next.play();before.crossFadeTo(next,.18,false);cur=name}clips[cur].setEffectiveTimeScale(rate)}
  const ball=oval(.055,.055,.055,.6,.09,.2,pink);ball.visible=false;
  // A ring around the real ball makes its rolling direction readable.
  const stripe=new THREE.Mesh(new THREE.TorusGeometry(.054,.006,6,18),mat('#f6e1d2'));stripe.rotation.x=Math.PI/2;ball.add(stripe);stripe.scale.setScalar(1/.055);
  let dest=null,legs=[],after=null,travelSpeed=.23,velocity=0,timer=0,phaseStart=0,mode='idle',idleUntil=4,close=false,worldTime=0,angle=.25,viewTarget=null;
- let face=null,faceDone=null,ballPath=[],playSteps=0,lastIdle=null,actionCamera=false;
+ let face=null,faceDone=null,ballPath=[],playSteps=0,lastIdle=null,actionCamera=false,pendingWake=null;
  let nextBlink=1.6,blinkStart=-10,blinkCount=0,blinkValue=0,touching=false,touchValue=0,touchSide=0;const head=body.getObjectByName('Head');
  const ease01=x=>{x=THREE.MathUtils.clamp(x,0,1);return x*x*(3-2*x)};
  function expression(){
   if(worldTime>=nextBlink){blinkStart=worldTime;nextBlink=worldTime+3.5+Math.random()*3.8;blinkCount++}
   const t=worldTime-blinkStart,phaseTime=worldTime-phaseStart;
   let v=t<.28?(t<.105?ease01(t/.105):1-ease01((t-.105)/.175)):0;
-  if(mode==='doze')v=Math.max(v,.99*ease01(phaseTime/.80)*ease01((timer-worldTime)/.65));
+  if(mode==='settling')v=Math.max(v,.99*ease01((phaseTime-.40)/.9));
+  if(mode==='doze')v=Math.max(v,.99);
+  if(mode==='waking')v=Math.max(v,.99*(1-ease01(phaseTime/.72)));
   if(mode==='petted'){const p=(phaseTime-.34)/1.28;if(p>0&&p<1)v=Math.max(v,p<.47?ease01(p/.47):1-ease01((p-.47)/.53))}
   if(touchValue>0)v=Math.max(v,.89*touchValue);blinkValue=v;for(const o of blinkMeshes)o.morphTargetInfluences[o.morphTargetDictionary.Blink]=v;
   document.body.dataset.blink=String(Math.round(v*100)/100);document.body.dataset.blinkCount=String(blinkCount);
@@ -127,6 +141,9 @@ async function createWorld(){
  function notice(t){display(state.name+t)}
  function clearTravel(){dest=null;legs=[];after=null;face=null;faceDone=null;velocity=0;ballPath=[]}
  function phase(next,sec,clip){mode=next;phaseStart=worldTime;timer=worldTime+sec;anim(clip)}
+ const restModes=new Set(['settling','doze','waking']);
+ function settle(){notice('가 폭신한 매트에서 앞발을 접고 쉬어요.');phase('settling',clips.LieDown.getClip().duration,'LieDown')}
+ function wake(){notice('가 눈을 뜨고 천천히 일어나요.');phase('waking',clips.WakeUp.getClip().duration,'WakeUp')}
  function orient(y,fn){face=y;faceDone=fn;velocity=0;anim('Idle')}
  const gait=speed=>speed>.50?'Run':speed>.30?'Trot':'Walk';
  // A planted paw moves backwards exactly as far as the moving body
@@ -145,7 +162,7 @@ async function createWorld(){
      phase('groom',5.0,'Groom');return;
    }
    if(actionType<.46&&lastIdle!=='doze'){
-     lastIdle='doze';to(...TARGETS.rest,.24,()=>orient(Math.PI*.42,()=>{notice('가 자기 자리 옆에서 졸고 있어요.');phase('doze',7,'Doze')}));return;
+     lastIdle='doze';to(...TARGETS.rest,.24,()=>orient(Math.PI*.42,settle));return;
    }
    lastIdle='walk';const [x,z]=choices[Math.floor(Math.random()*choices.length)];
    notice('가 거실을 천천히 둘러보고 있어요.');to(x,z,.23,()=>{wait(2+Math.random()*3,Math.random()>.4?'Sit':'Idle')});
@@ -153,6 +170,13 @@ async function createWorld(){
  function lookAndThen(target,fn){orient(target,fn)}
  function respond(motion){
    if(motion==='idle')return;
+   if(restModes.has(mode)){
+     // Finish the short settling/wake movement before the selected care
+     // action; its journal and free allowance were already recorded once.
+     pendingWake=motion;setLock(true);
+     if(mode==='doze')wake();
+     return;
+   }
    setLock(true);clearTravel();treats.visible=false;ball.visible=false;mode=motion;phaseStart=worldTime;
    if(motion==='approach'){
      to(...TARGETS.greet,.35,()=>lookAndThen(.05,()=>phase('finish',1.7,'Meow')));
@@ -200,7 +224,7 @@ async function createWorld(){
    controls.enabled=false;canvas.setPointerCapture(e.pointerId);
    gesture={id:e.pointerId,x:e.clientX,y:e.clientY};
    touching=true;touchSide=0;
-   if(state.b>=30){wait(15,'Pet');$('touchHeart').classList.add('active');document.body.dataset.stroking='true'}
+   if(state.b>=30){if(!restModes.has(mode))wait(15,'Pet');$('touchHeart').classList.add('active');document.body.dataset.stroking='true'}
  },true);
  canvas.addEventListener('pointermove',e=>{
    if(!gesture||e.pointerId!==gesture.id)return;
@@ -236,7 +260,12 @@ async function createWorld(){
     const turn=Math.atan2(Math.sin(face-angle),Math.cos(face-angle));
     angle+=turn*(1-Math.exp(-dt*8));cat.rotation.y=angle;
     if(Math.abs(turn)<.045){cat.rotation.y=angle=face;face=null;const cb=faceDone;faceDone=null;cb?.()}
- }else if(mode==='eating'||mode==='groom'||mode==='doze'||mode==='petted'||mode==='finish'){
+ }else if(mode==='settling'&&worldTime>timer){
+    if(pendingWake)wake();else {notice('가 매트에서 포근하게 낮잠 자고 있어요.');phase('doze',14+Math.random()*8,'Doze')}
+ }else if(mode==='doze'&&worldTime>timer){wake()}
+ else if(mode==='waking'&&worldTime>timer){
+    const next=pendingWake;pendingWake=null;wait(2.7,'Idle');if(next)respond(next);
+ }else if(mode==='eating'||mode==='groom'||mode==='petted'||mode==='finish'){
     if(worldTime>timer){if(locked)complete();else wait(2.7,'Idle')}
  }else if(mode==='idle'&&!locked&&!touching&&worldTime>idleUntil)roam();
  if(ball.visible&&ballPath.length){
@@ -249,7 +278,7 @@ async function createWorld(){
  touchValue=THREE.MathUtils.lerp(touchValue,touching&&state.b>=30?1:0,1-Math.exp(-dt*5));updatePose();expression();
  const g=groundY(cat.position.x,cat.position.z);cat.position.y=g;shadow.position.set(cat.position.x,g+.0015,cat.position.z);shadow.rotation.z=-cat.rotation.y;
  if(viewTarget){const f=1-Math.exp(-dt*9);cam.position.lerp(viewTarget.pos,f);controls.target.lerp(viewTarget.target,f);if(cam.position.distanceTo(viewTarget.pos)<.025)viewTarget=null}
- else if(!actionCamera){const delta=cat.position.clone().add(new THREE.Vector3(0,.22,0)).sub(controls.target).multiplyScalar(1-Math.exp(-dt*(close?5:1.8)));controls.target.add(delta);cam.position.add(delta)}
+ else if(!actionCamera){const delta=cat.position.clone().add(new THREE.Vector3(0,restModes.has(mode)?.14:.22,0)).sub(controls.target).multiplyScalar(1-Math.exp(-dt*(close?5:1.8)));controls.target.add(delta);cam.position.add(delta)}
  controls.update();renderer.render(scene,cam);
  if(worldTime-last>.4){last=worldTime;document.body.dataset.animation=cur;document.body.dataset.position=cat.position.x.toFixed(4)+','+cat.position.z.toFixed(4);document.body.dataset.behavior=mode;document.body.dataset.safePosition=String(walkable(pos()));document.body.dataset.foodPieces=String(treats.visible?treats.children.filter(x=>x.visible).length:0);}
  });

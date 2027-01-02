@@ -185,6 +185,28 @@ def pose_point(n,p,targetpose):return P(targetpose[n]@rest[n].inverted()@T(p))
 def rotate_about(p,origin,angle):
  y,z=p[1]-origin[1],p[2]-origin[2]
  return Vector((p[0],origin[1]+y*cos(angle)-z*sin(angle),origin[2]+y*sin(angle)+z*cos(angle)))
+# Cache complete body coordinates and normalized skin weights. For the
+# low chest-down rest pose, measure its supporting surface after skinning, not
+# a bounding box of the upright kitten.
+sleep_vertices=np.array([[*v.co,1.] for v in body.data.vertices],dtype=np.float64)
+sleep_weights={}
+for v in body.data.vertices:
+ for group in v.groups:
+  n=body.vertex_groups[group.group].name
+  if n in raw and group.weight>1e-6:
+   if n not in sleep_weights:sleep_weights[n]=[]
+   sleep_weights[n].append((v.index,group.weight))
+sleep_weights={n:(np.array([i for i,w in vals]),np.array([w for i,w in vals])) for n,vals in sleep_weights.items()}
+def ground_sleep(p):
+ transformed=np.zeros((len(sleep_vertices),4))
+ for n,(indices,w) in sleep_weights.items():
+  m=np.array(p[n]@rest[n].inverted())
+  transformed[indices]+=(sleep_vertices[indices]@m.T)*w[:,None]
+ # A tiny floor clearance avoids clipping the soft sleeping pad.
+ correction=.0035-float(np.min(transformed[:,2]))
+ move=Matrix.Translation(Vector((0,0,correction)))
+ return {n:move@m for n,m in p.items()}
+
 def local_clip_pose(kind,t):
  # Build all world-space anatomical points in the original coordinate system,
  # and then solve each pair of leg segments with fixed lengths.
@@ -201,8 +223,8 @@ def local_clip_pose(kind,t):
  hipCompression=.13*sin(cycle) if kind=='Run' else 0
  chestCompression=-.13*sin(cycle) if kind=='Run' else 0
  # torso pitch: hips sit lower while front paws remain grounded
- hipd=Vector((0,0,bodybob-crouch+hipCompression- (2.93 if resting else 2.35 if seated else 0)))
- chestd=Vector((0,0,bodybob-2.82 if resting else bodybob-.56 if eating else bodybob-.25 if seated else bodybob-crouch+chestCompression))
+ hipd=Vector((0,0,bodybob-crouch+hipCompression- (3.26 if resting else 2.35 if seated else 0)))
+ chestd=Vector((0,0,bodybob-3.02 if resting else bodybob-.56 if eating else bodybob-.25 if seated else bodybob-crouch+chestCompression))
  for n,f in [('Hips',0),('Spine',.45),('Chest',.85)]:
   h,tail,_=raw[n];h=h+hipd.lerp(chestd,f);tail=tail+hipd.lerp(chestd,min(1,f+.45))
   p[n]=target(n,h,tail)
@@ -210,11 +232,11 @@ def local_clip_pose(kind,t):
  neckbase=pose_point('Chest',raw['Neck1'][0],p)
  rot=(-1.13+.045*sin(cycle*2) if eating else .12 if seated else .06*sin(cycle))
  if kind=='Groom':rot=-.36+.10*sin(cycle*2)
- if kind=='Doze':rot=-.26+.018*sin(cycle)
+ if kind=='Doze':rot=-.65+.012*sin(cycle)
  if kind=='Meow':rot=.12+.10*sin(cycle)
  if kind=='Pet':rot=.08+.13*sin(cycle)
  prev=neckbase
- yaw=(.27+.06*sin(cycle)) if kind=='Groom' else 0
+ yaw=(.27+.06*sin(cycle)) if kind=='Groom' else -.09 if resting else 0
  for n in ('Neck1','Neck2','Head'):
   a,b,_=raw[n];d=b-a;d=rotate_about(d,Vector((0,0,0)),rot*(.85 if n!='Head' else .58))
   if yaw:d=Vector((d.x*cos(yaw)-d.y*sin(yaw),d.x*sin(yaw)+d.y*cos(yaw),d.z))
@@ -223,7 +245,7 @@ def local_clip_pose(kind,t):
  for side,sg in [('L',1),('R',-1)]:
   n='Ear_'+side;a,b,_=raw[n];h=pose_point('Head',a,p);tail=pose_point('Head',b,p);d=tail-h
   flick=(.06*sin(cycle+sg*.7) if kind in ('Idle','Pet','Meow') else .025*sin(cycle+sg))
-  if resting:flick=-.12
+  if resting:flick=-.025+.010*sin(cycle*2+sg)
   d.x+=sg*flick;d.y+=flick*.45
   p[n]=target(n,h,h+d.normalized()*(b-a).length)
  # Two-link analytic IK. Knees/elbows stay toward anatomically correct bend.
@@ -253,14 +275,19 @@ def local_clip_pose(kind,t):
      # Ease the horizontal swing near touch-down and lift-off.
      dy=stride*(-.5+u*u*(3-2*u))
      lift=gait['lift']*sin(pi*u)**1.25
-   if (seated or resting) and not front:dy=1.0
-   if resting and front:dy=1.10
-   foot=pa+Vector((0,dy,lift))
+   if seated and not front:dy=1.0
+   if resting:
+    # Tuck hind limbs under the hips. One forepaw
+    # reaches toward the chin; the farther paw rests just behind it.
+    dy=(1.18 if side=='L' else 1.03) if front else 1.0
+    lift=0
+   foot=pa+Vector(((0),dy,lift))
    if front:
     goal=foot; l1=(b0-a0).length;l2=(c0-b0).length
    else:
     hockDelta=raw['Hind_Pastern_'+side][1]-raw['Hind_Pastern_'+side][0]
-    if seated or resting:hockDelta=Vector((0,.55,-.78))
+    if seated:hockDelta=Vector((0,.55,-.78))
+    if resting:hockDelta=Vector((0,.54,-.79))
     goal=foot-hockDelta
     l1=(b0-a0).length;l2=(c0-b0).length
    knee,end=ik(upperHead,goal,l1,l2,Vector((0,-1 if front else 1,0)))
@@ -273,18 +300,49 @@ def local_clip_pose(kind,t):
  prev=pose_point('Hips',raw['Tail1'][0],p)
  for i in range(1,6):
   n='Tail'+str(i);a,b,_=raw[n];d=b-a;d.x+=.16*sin(cycle+i*.6)*(i/2)
-  if resting:d=Vector(((.10,.16,.25,.55,.85)[i-1],(-.78,-.72,-.46,-.32,.05)[i-1],(-.64,-.67,-.83,-.64,-.22)[i-1]))
+  if resting:
+   # Lay the tail beside the tucked hind legs, tracing a gentle arc.
+   d=Vector(((.10,.16,.25,.55,.85)[i-1],(-.78,-.72,-.46,-.32,.05)[i-1],(-.64,-.67,-.83,-.64,-.22)[i-1]))
   d=d.normalized()*(b-a).length
   tail=prev+d;p[n]=target(n,prev,tail);prev=tail
+ if resting:
+  # A subtle asymmetry avoids a perfectly mirrored resting pose.
+  # The real weighted surface supports it.
+  roll=Matrix.Rotation(math.radians(2),4,'Y')
+  p={n:roll@m for n,m in p.items()}
+  # Counter-roll the neck slightly so the cheek stays level. Both
+  # ear joints follow the same coherent head transform.
+  pivot=p['Neck1'].translation.copy()
+  soften=Matrix.Translation(pivot)@Matrix.Rotation(math.radians(-2),4,'Y')@Matrix.Translation(-pivot)
+  for n in ('Neck1','Neck2','Head','Ear_L','Ear_R'):p[n]=soften@p[n]
+  p=ground_sleep(p)
  return p
 # Export named NLA clips for Three.js.AnimationMixer.
 rig.animation_data_create()
+def transition_pose(kind,t):
+ # Interpolate in bone-local coordinates; never squash limbs or blend
+ # unrelated models. Delay the head tuck slightly until the chest lowers.
+ a=local_clip_pose('Idle',0)
+ b=local_clip_pose('Doze',0)
+ u=t if kind=='LieDown' else 1-t
+ out={}
+ for n,(_,_,parent) in raw.items():
+  f=u
+  if n in ('Neck1','Neck2','Head','Ear_L','Ear_R'):
+   f=max(0,min(1,(u-.12)/.88))
+  f=f*f*(3-2*f)
+  ma=a[n] if parent is None else a[parent].inverted()@a[n]
+  mb=b[n] if parent is None else b[parent].inverted()@b[n]
+  la,qa,sa=ma.decompose();lb,qb,sb=mb.decompose()
+  m=Matrix.LocRotScale(la.lerp(lb,f),qa.slerp(qb,f),sa.lerp(sb,f))
+  out[n]=m if parent is None else out[parent]@m
+ return ground_sleep(out)
 def addclip(name,duration,frames=25):
  act=bpy.data.actions.new(name);rig.animation_data.action=act
  prevQ={}
  for step in range(frames):
   t=step/(frames-1);frame=round(t*duration*30)
-  mats=local_clip_pose(name,t)
+  mats=transition_pose(name,t) if name in ('LieDown','WakeUp') else local_clip_pose(name,t)
   for n,(a,b,parent) in raw.items():
    local=rest[n] if not parent else rest[parent].inverted()@rest[n]
    desired=mats[n] if not parent else mats[parent].inverted()@mats[n]
@@ -298,9 +356,10 @@ def addclip(name,duration,frames=25):
  for fc in act.fcurves:
   for key in fc.keyframe_points:key.interpolation='LINEAR'
  rig.animation_data.action=None;track=rig.animation_data.nla_tracks.new();track.name=name;strip=track.strips.new(name,0,act);track.mute=True
-for n,d in [('Idle',2.4),('Walk',1.05),('Trot',.72),('Run',.58),('Sit',2.4),('Meow',1.4),('Eat',1.5),('Groom',1.9),('Doze',2.6),('Pet',1.8)]:
+for n,d in [('Idle',2.4),('Walk',1.05),('Trot',.72),('Run',.58),('Sit',2.4),('Meow',1.4),('Eat',1.5),('Groom',1.9),('Doze',2.6),('Pet',1.8),('LieDown',1.4),('WakeUp',1.1)]:
  if n in GAIT['gaits']:
   f=GAIT['gaits'][n]['frames'];addclip(n,f/GAIT['fps'],f+1)
+ elif n in ('LieDown','WakeUp'):addclip(n,d,round(d*30)+1)
  else:addclip(n,d,25)
 # Reset bind pose; tracks are intentionally muted until export.
 for b in rig.pose.bones:b.matrix_basis=Matrix.Identity(4)

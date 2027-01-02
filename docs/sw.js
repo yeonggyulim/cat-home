@@ -1,4 +1,4 @@
-const CACHE='cat-home-392fb17f2300a701',FILES=["./assets/index-BLYYfDG3.js","./assets/index-CuKtfuBS.css","./assets/kitten-full.glb","./icon-192.png","./icon-512.png","./icon.svg","./index.html","./manifest.webmanifest"];
+const CACHE='cat-home-c74a88eedc578848',FILES=["./assets/index-B1M6Y6On.js","./assets/index-CuKtfuBS.css","./assets/kitten-full.glb","./icon-192.png","./icon-512.png","./icon.svg","./index.html","./manifest.webmanifest"];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES))));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('cat-home-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{
