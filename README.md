@@ -53,3 +53,12 @@ Run node scripts/check-gait.mjs (also exercised by npm test) to measure all four
 A low quilted resting pad is reachable over the room floor. During autonomous rest the kitten walks to it, turns, lowers its chest and folds its forepaws, then tucks its head and relaxes with closed eyes. It does not jump or teleport into the raised bed. New LieDown and WakeUp clips interpolate the same skeleton in bone-local coordinates and correct vertical placement using every weighted coat vertex. A requested care action during sleep waits until the kitten has risen and is then performed once; existing local diary and free care counters are unchanged. The pose is a lower chest-down nap, not a true curled or side-lying sleep; experimental side rolls were not retained because the head and limbs did not contact the surface convincingly.
 
 The new rest regression verifies full-coat floor contact over the transition and sleep loops, that the head lowers, and that the endpoints of settle, sleep and wake match. The feeding test now holds the clock fixed to eliminate millisecond-based flakes. Run python tests/smoke_sleep.py after building for the actual 390px WebGL settle→nap→wake→feed path. Behavioral reference: [Cats Protection: Cats and Sleep](https://www.cats.org.uk/help-and-advice/cat-behaviour/cats-and-sleep) and [sleeping positions](https://www.cats.org.uk/cats-blog/what-do-cat-sleeping-positions-mean). No reference media is included.
+
+### v11 — coherent warm domestic-kitten coat
+The same licensed continuous FainoDS body and animated skeleton are retained. `scripts/finish-kitten-coat.py` recolors the existing diffuse UV texture while preserving fine fur grain, with soft cream socks/bib/muzzle generated from rasterized 3D surface coordinates across the complete UV atlas. Dark facial details are protected; iris colors are gently brightened and the existing fur normal map strength is reduced. No new pictures, sprites, or parts from other animals are used. This is an orange-and-cream kitten look, not photographic realism.
+
+After regenerating the base rig with the commands above, run (requires Pillow, NumPy, SciPy):
+```
+python scripts/finish-kitten-coat.py public/assets/kitten-full.glb public/assets/kitten-full.glb
+```
+The finish step only modifies the two embedded JPEGs and material factors; all other geometry, weight, normal-texture, morph and animation buffer bytes remain untouched. Original asset credit remains unchanged.

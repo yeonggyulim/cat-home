@@ -112,7 +112,7 @@ async function createWorld(){
  cyl(.14,.11,.2,-1.95,.665,-.25,mat('#bb7952'));for(let i=0;i<8;i++){const a=i*2.39;const l=oval(.07,.025,.19,-1.95+Math.cos(a)*.13,.87+(i%3)*.06,-.25+Math.sin(a)*.13,sage);l.rotation.set(.65,a,.3)}
  box(.44,.52,.04,.57,1.61,-1.76,wood);box(.36,.44,.05,.57,1.61,-1.73,white);oval(.095,.13,.016,.57,1.62,-1.69,green);
  // One coherent kitten mesh with a custom full-body skeleton; no grafted head or photo fallback.
- const gltf=await new GLTFLoader().loadAsync(import.meta.env.BASE_URL+'assets/kitten-full.glb?v=rest-10');
+ const gltf=await new GLTFLoader().loadAsync(import.meta.env.BASE_URL+'assets/kitten-full.glb?v=coat-11');
  const cat=new THREE.Group(),body=gltf.scene;
  body.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false}});
  const blinkMeshes=[];body.traverse(o=>{if(o.morphTargetDictionary?.Blink!==undefined)blinkMeshes.push(o)});
