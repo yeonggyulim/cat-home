@@ -32,7 +32,7 @@ with sync_playwright() as p:
   assert page.locator('body').get_attribute('data-blink-targets')=='2'
   assert page.locator('body').get_attribute('data-ear-bones')=='2'
   assert page.locator('body').get_attribute('data-skin-count') and int(page.locator('body').get_attribute('data-skin-count'))>=3
-  assert set(page.locator('body').get_attribute('data-clips').split(','))=={'Idle','Walk','Trot','Run','Sit','Meow','Eat','Groom','Doze','Pet','LieDown','WakeUp'}
+  assert set(page.locator('body').get_attribute('data-clips').split(','))=={'Idle','Walk','Trot','Run','Sit','Meow','Eat','Groom','Doze','Pet','LieDown','WakeUp','TurnLeft15','TurnRight15','TurnLeft30','TurnRight30'}
   assert not page.evaluate('document.documentElement.scrollWidth>innerWidth')
   page.screenshot(path=str(base/'test-output'/f'kitten-3d-{width}.png'))
   if width==390:

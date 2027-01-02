@@ -99,4 +99,45 @@ for(const [name,cfg] of Object.entries(profile.gaits)){
   }
  }
 }
-console.log(JSON.stringify(result,null,2));
+if(!process.argv.includes('--turns'))console.log(JSON.stringify(result,null,2));
+if(process.argv.includes('--turns')){
+ const turns=[];
+ const rad=Math.PI/180, yaw=t=>t*t*(3-2*t);
+ const liftOrder={Left:['Front_Paw_L','Hind_Paw_R','Front_Paw_R','Hind_Paw_L'],Right:['Front_Paw_R','Hind_Paw_L','Front_Paw_L','Hind_Paw_R']};
+ const idle=motion(gltf.animations.find(a=>a.name==='Idle'));
+ for(const dir of ['Left','Right'])for(const degrees of [15,30]){
+   const name='Turn'+dir+degrees,a=gltf.animations.find(x=>x.name===name);
+   const {frame}=motion(a),theta=(dir==='Left'?1:-1)*degrees*rad;
+   const metrics={};
+   for(const [i,paw] of liftOrder[dir].entries()){
+     const start=i*.235,end=start+.295;
+     const ranges=[ [0,Math.max(0,start-.035)], [Math.min(1,end+.035),1] ];
+     let worst=0,base=0,height=0,low=Infinity,high=-Infinity;
+     for(const [a,b] of ranges){
+       if(b-a<.03)continue;
+       const pts=[],old=[],ys=[];
+       for(let j=0;j<=18;j++){
+         const t=a+(b-a)*j/18;
+         const world=frame(t)[paw].pad.clone().applyAxisAngle(new Vector3(0,1,0),theta*yaw(t));
+         const before=idle.frame(0)[paw].pad.clone().applyAxisAngle(new Vector3(0,1,0),theta*yaw(t));
+         pts.push(world);old.push(before);ys.push(world.y);
+       }
+       for(let j=0;j<pts.length;j++)for(let k=0;k<j;k++){
+         worst=Math.max(worst,Math.hypot(pts[j].x-pts[k].x,pts[j].z-pts[k].z));
+         base=Math.max(base,Math.hypot(old[j].x-old[k].x,old[j].z-old[k].z));
+       }
+       height=Math.max(height,Math.max(...ys)-Math.min(...ys));
+     }
+     for(let j=0;j<=60;j++){let p=frame(j/60)[paw].pad;low=Math.min(low,p.y);high=Math.max(high,p.y);}
+     if(!process.argv.includes('--measure')){
+       assert.ok(worst<.008,name+' '+paw+' weighted pad stationary drift');
+       assert.ok(worst<base*.45,name+' '+paw+' improvement over idle rotation');
+       assert.ok(height<.008,name+' '+paw+' stance height');
+       assert.ok(high-low>.025,name+' '+paw+' lifted step');
+     }
+     metrics[paw]={stanceSlideMm:+(worst*1000).toFixed(1),oldSlideMm:+(base*1000).toFixed(1),stanceHeightVariationMm:+(height*1000).toFixed(1),liftMm:+((high-low)*1000).toFixed(1)};
+   }
+   turns.push({name,metrics});
+ }
+ console.log(JSON.stringify({turns},null,2));
+}

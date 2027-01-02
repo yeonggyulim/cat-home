@@ -216,10 +216,23 @@ def local_clip_pose(kind,t):
  resting=kind=='Doze'
  eating=kind=='Eat'
  gait=GAIT['gaits'].get(kind)
+ turn=kind.startswith('Turn')
+ # The root rotates through a shared, eased angle. Each paw remains
+ # planted in world space until its own short swing, then plants at
+ # the new heading. Inverse root rotation converts that path to rig space.
+ delta=(1 if kind.startswith('TurnLeft') else -1)*math.radians(int(kind[-2:])) if turn else 0
+ smoothstep=lambda u:clamp(u)**2*(3-2*clamp(u))
+ yaw_progress=smoothstep(t)
+ def rotate_xy(v,ang):
+  return Vector((v.x*cos(ang)-v.y*sin(ang),v.x*sin(ang)+v.y*cos(ang),v.z))
+ # Forepaw leads the turn, opposite hind and outer fore follow, then
+ # the remaining hind paw catches up. Reverse for the other direction.
+ turn_order=['Front_Paw_L','Hind_Paw_R','Front_Paw_R','Hind_Paw_L'] if delta>0 else ['Front_Paw_R','Hind_Paw_L','Front_Paw_L','Hind_Paw_R']
+
  # Keep paws reachable at contact by slightly lowering the torso; the
  # gallop uses separate fore/hind compression rather than a sped-up walk.
  bodybob=(.065*sin(2*cycle) if kind=='Walk' else .10*sin(2*cycle) if kind=='Trot' else .19*sin(cycle)) if walking else .045*sin(cycle)
- crouch=gait['crouch'] if walking else 0
+ crouch=gait['crouch'] if walking else .38*sin(pi*t) if turn else 0
  hipCompression=.13*sin(cycle) if kind=='Run' else 0
  chestCompression=-.13*sin(cycle) if kind=='Run' else 0
  # torso pitch: hips sit lower while front paws remain grounded
@@ -236,7 +249,7 @@ def local_clip_pose(kind,t):
  if kind=='Meow':rot=.12+.10*sin(cycle)
  if kind=='Pet':rot=.08+.13*sin(cycle)
  prev=neckbase
- yaw=(.27+.06*sin(cycle)) if kind=='Groom' else -.09 if resting else 0
+ yaw=(.27+.06*sin(cycle)) if kind=='Groom' else -.09 if resting else delta*.26*sin(pi*t) if turn else 0
  for n in ('Neck1','Neck2','Head'):
   a,b,_=raw[n];d=b-a;d=rotate_about(d,Vector((0,0,0)),rot*(.85 if n!='Head' else .58))
   if yaw:d=Vector((d.x*cos(yaw)-d.y*sin(yaw),d.x*sin(yaw)+d.y*cos(yaw),d.z))
@@ -282,6 +295,16 @@ def local_clip_pose(kind,t):
     dy=(1.18 if side=='L' else 1.03) if front else 1.0
     lift=0
    foot=pa+Vector(((0),dy,lift))
+   if turn:
+    ix=turn_order.index(paw)
+    u=clamp((t-ix*.235)/.295)
+    # Turn progress is continuous while all four paws step in sequence.
+    # In anatomical rig space the anchored target counter-rotates the root.
+    swing=smoothstep(u)
+    w=rotate_xy(pa,delta*swing)
+    foot=rotate_xy(w,-delta*yaw_progress)
+    foot.z+=.9*sin(pi*u)**1.3
+
    if front:
     goal=foot; l1=(b0-a0).length;l2=(c0-b0).length
    else:
@@ -295,7 +318,8 @@ def local_clip_pose(kind,t):
    if not front:
     n='Hind_Pastern_'+side;foot=end+hockDelta;p[n]=target(n,end,foot)
    else:foot=end
-   pawTail=foot+(pe-pa);p[paw]=target(paw,foot,pawTail)
+   pawTail=foot+(rotate_xy(pe-pa,delta*(swing-yaw_progress)) if turn else pe-pa)
+   p[paw]=target(paw,foot,pawTail)
  # Tail follows the hips with a soft lateral wave, articulated segment by segment.
  prev=pose_point('Hips',raw['Tail1'][0],p)
  for i in range(1,6):
@@ -356,10 +380,10 @@ def addclip(name,duration,frames=25):
  for fc in act.fcurves:
   for key in fc.keyframe_points:key.interpolation='LINEAR'
  rig.animation_data.action=None;track=rig.animation_data.nla_tracks.new();track.name=name;strip=track.strips.new(name,0,act);track.mute=True
-for n,d in [('Idle',2.4),('Walk',1.05),('Trot',.72),('Run',.58),('Sit',2.4),('Meow',1.4),('Eat',1.5),('Groom',1.9),('Doze',2.6),('Pet',1.8),('LieDown',1.4),('WakeUp',1.1)]:
+for n,d in [('Idle',2.4),('Walk',1.05),('Trot',.72),('Run',.58),('Sit',2.4),('Meow',1.4),('Eat',1.5),('Groom',1.9),('Doze',2.6),('Pet',1.8),('LieDown',1.4),('WakeUp',1.1),('TurnLeft15',.6),('TurnRight15',.6),('TurnLeft30',.8),('TurnRight30',.8)]:
  if n in GAIT['gaits']:
   f=GAIT['gaits'][n]['frames'];addclip(n,f/GAIT['fps'],f+1)
- elif n in ('LieDown','WakeUp'):addclip(n,d,round(d*30)+1)
+ elif n in ('LieDown','WakeUp') or n.startswith('Turn'):addclip(n,d,round(d*30)+1)
  else:addclip(n,d,25)
 # Reset bind pose; tracks are intentionally muted until export.
 for b in rig.pose.bones:b.matrix_basis=Matrix.Identity(4)

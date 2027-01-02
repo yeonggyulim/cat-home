@@ -62,3 +62,9 @@ After regenerating the base rig with the commands above, run (requires Pillow, N
 python scripts/finish-kitten-coat.py public/assets/kitten-full.glb public/assets/kitten-full.glb
 ```
 The finish step only modifies the two embedded JPEGs and material factors; all other geometry, weight, normal-texture, morph and animation buffer bytes remain untouched. Original asset credit remains unchanged.
+
+### v12 — planted turn steps
+
+The kitten no longer simply spins its standing pose at sharp route bends or when orienting toward the person or food. Four new left/right 15° and 30° true skeletal clips adjust one paw at a time; each paw target remains fixed in world space during most stance, then lifts and swings onto the new heading. The head leads subtly. A shared eased yaw curve synchronizes the animation with body heading, and travel pauses during the turn. The runtime chains short turn steps and only uses a small (<7.5°) residual alignment. The same v11 mesh geometry, weights, eyes, coat textures and original license are unchanged.
+
+Run `node scripts/check-gait.mjs --turns` to compare the actual weighted paw pads in the turn clips against the previous idle-spin baseline with the same root yaw curve. At scene scale the worst sampled mid-stance horizontal span is reduced from 75.8 mm to 4.2 mm across the four clips; each paw clearly lifts (37.6–41.2 mm). This is a sampled clip metric, not a guarantee of perfect contact during animation blending, minor residual alignment, or uneven terrain. `python tests/smoke_turn.py` checks actual mobile WebGL feeding: heading changes while the root stays fixed within a step, then the kitten moves and eats. Existing sleep, touch, diary and local saves are preserved.
