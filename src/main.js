@@ -3,16 +3,37 @@ import {route,walkable,SPOTS,TARGETS} from './navigation.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
-import {load,save,refresh,status,level,action} from './state.js';
+import {load,save,refresh,status,level,action,mood,dateKey} from './state.js';
 const $=id=>document.getElementById(id), host=$('world');
-let state=load(), locked=false, runtime=null, bubbleTimer=0;
+let state=load(), locked=false, runtime=null, bubbleTimer=0,showHistory=false;
 const display=(t)=>{$('bubble').textContent=t;clearTimeout(bubbleTimer);bubbleTimer=setTimeout(()=>{if(!locked)$('bubble').textContent=state.name+'가 편안하게 집에서 시간을 보내고 있어요.'},6500)};
-function renderUI(){for(const [k,val] of [['h',state.h],['p',state.p],['b',state.b]]){$(k+'-val').textContent=Math.round(val);$(k+'-fill').style.width=val+'%'}$('catName').textContent=state.name;$('bondLabel').textContent='Lv. '+level(state)+' · '+status(state);$('day').textContent=(Math.floor(Math.max(0,Date.now()-state.started)/86400000)+1)+'일째';$('treats').textContent=state.treats+'회 남음';$('toys').textContent=state.toys+'회 남음';$('feed').disabled=!runtime||locked||state.treats<=0;$('play').disabled=!runtime||locked||state.toys<=0;$('call').disabled=!runtime||locked;$('cuddle').disabled=!runtime||locked;$('journal').replaceChildren(...state.journal.slice(0,3).map(n=>{const li=document.createElement('li'),span=document.createElement('span'),time=document.createElement('time');span.textContent=n.text;time.textContent=new Date(n.at).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});li.append(span,time);return li}));save(state)}
+function renderUI(){
+ for(const [k,val] of [['h',state.h],['p',state.p],['b',state.b]]){$(k+'-val').textContent=Math.round(val);$(k+'-fill').style.width=val+'%'}
+ $('catName').textContent=state.name;$('bondLabel').textContent='Lv. '+level(state)+' · '+status(state);$('mood').textContent=mood(state);
+ $('day').textContent=(Math.floor(Math.max(0,Date.now()-state.started)/86400000)+1)+'일째';
+ $('treats').textContent=state.treats+'회 남음';$('toys').textContent=state.toys+'회 남음';
+ for(const [k,label,max] of [['fed','간식',3],['played','놀이',3],['petted','교감',0]]){let val=state.care[k];$('care-'+k).textContent=label+' '+val+(max?'/'+max:'회');$('care-'+k).classList.toggle('done',max?val>=max:val>0)}
+ $('feed').disabled=!runtime||locked||state.treats<=0;$('play').disabled=!runtime||locked||state.toys<=0;$('call').disabled=!runtime||locked;$('cuddle').disabled=!runtime||locked;
+ const today=state.journal.filter(n=>dateKey(n.at)===state.date);
+ const rows=showHistory?state.journal:today.slice(0,3);
+ $('journal').replaceChildren(...rows.map(n=>{const li=document.createElement('li'),span=document.createElement('span'),time=document.createElement('time');span.textContent=n.text;const stamp=new Date(n.at);time.textContent=(dateKey(n.at)!==state.date?stamp.toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'})+' ':'')+stamp.toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});li.append(span,time);return li}));
+ if(!rows.length){const li=document.createElement('li');li.textContent='오늘 첫 추억을 만들어 보세요.';$('journal').append(li)}
+ $('journalToggle').hidden=state.journal.length<=Math.min(today.length,3);$('journalToggle').textContent=showHistory?'오늘 기록 접기':'이전 기록 보기';save(state)
+}
+$('journalToggle').onclick=()=>{showHistory=!showHistory;renderUI()};
 function setLock(v){locked=v;renderUI()}
-function interact(kind){if(locked||!runtime)return;state=refresh(state);const result=action(state,kind);state=result.s;display(result.text);renderUI();runtime.respond(result.motion)}
+function interact(kind){if(locked||!runtime)return;state=refresh(state);const result=action(state,kind);state=result.s;display(result.text);renderUI();runtime.respond(result.motion);return result.motion}
 for(const k of ['call','feed','play','cuddle'])$(k).onclick=()=>interact(k);
 $('settings').onclick=()=>{$('nameInput').value=state.name;$('nameDialog').showModal()};$('saveName').onclick=e=>{const n=$('nameInput').value.trim();if(!n){e.preventDefault();return}state.name=n;renderUI();display(n+'와 함께하는 집이에요.')};
 $('camera').onclick=()=>runtime?.toggleView();
+const install=$('install');let installPrompt=null;
+if('serviceWorker' in navigator && window.isSecureContext){
+ install.hidden=false;
+ navigator.serviceWorker.register(import.meta.env.BASE_URL+'sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{$('offlineStatus').textContent='이 기기에 3D 고양이와 방을 저장했어요. 저장된 버전은 인터넷 없이도 열 수 있어요.'}).catch(()=>{$('offlineStatus').textContent='오프라인 저장을 준비하지 못했어요. 인터넷 연결이 필요할 수 있어요.'});
+}
+window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;install.hidden=false});
+install.onclick=async()=>{if(installPrompt){await installPrompt.prompt();installPrompt=null}else $('installDialog').showModal()};
+
 setInterval(()=>{state=refresh(state);renderUI()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){state=refresh(state);renderUI()}});
 renderUI();display(state.name+'가 집을 둘러보고 있어요.');
 function dayPhase(){const h=new Date().getHours();return h<6||h>=19?'밤':h<12?'오전':'오후'}
@@ -31,7 +52,7 @@ function unavailable(error){
  const retry=document.createElement('button');retry.textContent='3D 다시 열기';retry.onclick=()=>location.reload();
  note.append(title,message,retry);$('loading').append(note);
 }
-$('viewHint').textContent='드래그하면 실제 3D 방을 둘러볼 수 있어요. 고양이를 눌러 쓰다듬어 보세요.';
+$('viewHint').textContent='빈 공간을 드래그해 방을 돌리고, 고양이를 톡톡 누르거나 살살 쓰다듬어 보세요.';
 $('roomTime').textContent='3D 거실 · '+dayPhase();
 createWorld().catch(unavailable);
 async function createWorld(){
@@ -90,7 +111,7 @@ async function createWorld(){
  const stripe=new THREE.Mesh(new THREE.TorusGeometry(.054,.006,6,18),mat('#f6e1d2'));stripe.rotation.x=Math.PI/2;ball.add(stripe);stripe.scale.setScalar(1/.055);
  let dest=null,legs=[],after=null,travelSpeed=.23,velocity=0,timer=0,phaseStart=0,mode='idle',idleUntil=4,close=false,worldTime=0,angle=.25,viewTarget=null;
  let face=null,faceDone=null,ballPath=[],playSteps=0,lastIdle=null,actionCamera=false;
- let nextBlink=1.6,blinkStart=-10,blinkCount=0,blinkValue=0;
+ let nextBlink=1.6,blinkStart=-10,blinkCount=0,blinkValue=0,touching=false,touchValue=0,touchSide=0;const head=body.getObjectByName('Head');
  const ease01=x=>{x=THREE.MathUtils.clamp(x,0,1);return x*x*(3-2*x)};
  function expression(){
   if(worldTime>=nextBlink){blinkStart=worldTime;nextBlink=worldTime+3.5+Math.random()*3.8;blinkCount++}
@@ -98,7 +119,7 @@ async function createWorld(){
   let v=t<.28?(t<.105?ease01(t/.105):1-ease01((t-.105)/.175)):0;
   if(mode==='doze')v=Math.max(v,.99*ease01(phaseTime/.80)*ease01((timer-worldTime)/.65));
   if(mode==='petted'){const p=(phaseTime-.34)/1.28;if(p>0&&p<1)v=Math.max(v,p<.47?ease01(p/.47):1-ease01((p-.47)/.53))}
-  blinkValue=v;for(const o of blinkMeshes)o.morphTargetInfluences[o.morphTargetDictionary.Blink]=v;
+  if(touchValue>0)v=Math.max(v,.89*touchValue);blinkValue=v;for(const o of blinkMeshes)o.morphTargetInfluences[o.morphTargetDictionary.Blink]=v;
   document.body.dataset.blink=String(Math.round(v*100)/100);document.body.dataset.blinkCount=String(blinkCount);
  }
  function pos(){return [cat.position.x,cat.position.z]}
@@ -151,12 +172,39 @@ async function createWorld(){
    }
  }
  function updatePose(){
+   if(touchValue>0.001&&head){head.quaternion.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(.10*touchValue,0,-.13*touchSide*touchValue)));}
    if(mode==='eating'){
      const t=worldTime-phaseStart,gone=Math.min(6,Math.floor(Math.max(0,t-.55)/.37));treats.children.forEach((p,i)=>p.visible=i>=gone);
    }
  }
  runtime={respond,toggleView(){actionCamera=false;close=!close;viewTarget=close?{pos:new THREE.Vector3(cat.position.x+.55,.48,cat.position.z+.85),target:cat.position.clone().add(new THREE.Vector3(0,.22,0))}:{pos:new THREE.Vector3(.57,.53,1.50),target:new THREE.Vector3(0,.22,.38)}}};
- const ray=new THREE.Raycaster(),pt=new THREE.Vector2();let down;renderer.domElement.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY]});renderer.domElement.addEventListener('pointerup',e=>{if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>10)return;const r=renderer.domElement.getBoundingClientRect();pt.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(pt,cam);if(ray.intersectObject(cat,true).length)interact('pet')});
+ // Start on the 3D cat to stroke; start on the room to orbit. The same
+ // pointer gesture only earns one care action, and multi-touch cancels petting.
+ const ray=new THREE.Raycaster(),pt=new THREE.Vector2(),canvas=renderer.domElement;
+ let gesture=null;
+ function hit(e){const r=canvas.getBoundingClientRect();pt.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(pt,cam);return ray.intersectObject(cat,true).length>0}
+ function finishStroke(e,cancel=false){
+  if(!gesture||e.pointerId!==gesture.id)return;
+  const g=gesture;gesture=null;touching=false;controls.enabled=true;
+  $('touchHeart').classList.remove('active');document.body.dataset.stroking='false';
+  if(!cancel&&!locked){interact('pet');}
+ }
+ canvas.addEventListener('pointerdown',e=>{
+   if(gesture){finishStroke({pointerId:gesture.id},true);return}
+   if(locked||!hit(e))return;
+   e.preventDefault();e.stopImmediatePropagation();
+   controls.enabled=false;canvas.setPointerCapture(e.pointerId);
+   gesture={id:e.pointerId,x:e.clientX,y:e.clientY};
+   touching=true;touchSide=0;
+   if(state.b>=30){wait(15,'Pet');$('touchHeart').classList.add('active');document.body.dataset.stroking='true'}
+ },true);
+ canvas.addEventListener('pointermove',e=>{
+   if(!gesture||e.pointerId!==gesture.id)return;
+   e.preventDefault();e.stopImmediatePropagation();touchSide=THREE.MathUtils.clamp((e.clientX-gesture.x)/24,-1,1);gesture.x=e.clientX;gesture.y=e.clientY;
+ },true);
+ canvas.addEventListener('pointerup',e=>{if(gesture?.id===e.pointerId){e.stopImmediatePropagation();finishStroke(e)}},true);
+ canvas.addEventListener('pointercancel',e=>finishStroke(e,true),true);
+ canvas.addEventListener('lostpointercapture',e=>finishStroke(e,true),true);
  const ro=new ResizeObserver(()=>{let w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;cam.aspect=w/h;cam.updateProjectionMatrix();renderer.setSize(w,h)});ro.observe(host);
  $('loading').hidden=true;$('loading').style.display='none';document.body.dataset.ready='true';document.body.dataset.renderMode='webgl-3d';document.body.dataset.clips=Object.keys(clips).join(',');document.body.dataset.coherentKitten=String(Boolean(body.getObjectByName('Kitten_continuous_coat')||body.getObjectByName('Kitten continuous coat')));document.body.dataset.skinCount=String(body.getObjectsByProperty('isSkinnedMesh',true).length);document.body.dataset.blinkTargets=String(blinkMeshes.length);document.body.dataset.earBones=String(['Ear_L','Ear_R'].filter(n=>body.getObjectByName(n)).length);renderUI();
  const clock=new THREE.Clock();let last=0;
@@ -183,19 +231,19 @@ async function createWorld(){
     if(Math.abs(turn)<.045){cat.rotation.y=angle=face;face=null;const cb=faceDone;faceDone=null;cb?.()}
  }else if(mode==='eating'||mode==='groom'||mode==='doze'||mode==='petted'||mode==='finish'){
     if(worldTime>timer){if(locked)complete();else wait(2.7,'Idle')}
- }else if(mode==='idle'&&!locked&&worldTime>idleUntil)roam();
+ }else if(mode==='idle'&&!locked&&!touching&&worldTime>idleUntil)roam();
  if(ball.visible&&ballPath.length){
     const goal=ballPath[0],dx=goal.x-ball.position.x,dz=goal.z-ball.position.z,d=Math.hypot(dx,dz);
     if(d<.015){ball.position.x=goal.x;ball.position.z=goal.z;ballPath.shift()}
     else{const step=Math.min(d,dt*1.23);ball.position.x+=dx/d*step;ball.position.z+=dz/d*step;ball.rotation.x+=dz/d*step/.055;ball.rotation.z-=dx/d*step/.055}
     ball.position.y=.07+(ballPath.length?.028*Math.abs(Math.sin(worldTime*17)):0);
  }
- updatePose();expression();
+ touchValue=THREE.MathUtils.lerp(touchValue,touching&&state.b>=30?1:0,1-Math.exp(-dt*5));updatePose();expression();
  const g=groundY(cat.position.x,cat.position.z);cat.position.y=g;shadow.position.set(cat.position.x,g+.0015,cat.position.z);shadow.rotation.z=-cat.rotation.y;
  if(viewTarget){const f=1-Math.exp(-dt*9);cam.position.lerp(viewTarget.pos,f);controls.target.lerp(viewTarget.target,f);if(cam.position.distanceTo(viewTarget.pos)<.025)viewTarget=null}
  else if(!actionCamera){const delta=cat.position.clone().add(new THREE.Vector3(0,.22,0)).sub(controls.target).multiplyScalar(1-Math.exp(-dt*(close?5:1.8)));controls.target.add(delta);cam.position.add(delta)}
  controls.update();renderer.render(scene,cam);
- if(worldTime-last>.8){last=worldTime;document.body.dataset.animation=cur;document.body.dataset.position=cat.position.x.toFixed(4)+','+cat.position.z.toFixed(4);document.body.dataset.behavior=mode;document.body.dataset.safePosition=String(walkable(pos()));document.body.dataset.foodPieces=String(treats.visible?treats.children.filter(x=>x.visible).length:0);}
+ if(worldTime-last>.4){last=worldTime;document.body.dataset.animation=cur;document.body.dataset.position=cat.position.x.toFixed(4)+','+cat.position.z.toFixed(4);document.body.dataset.behavior=mode;document.body.dataset.safePosition=String(walkable(pos()));document.body.dataset.foodPieces=String(treats.visible?treats.children.filter(x=>x.visible).length:0);}
  });
 }
 

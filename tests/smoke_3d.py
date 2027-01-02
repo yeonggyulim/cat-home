@@ -52,7 +52,7 @@ with sync_playwright() as p:
    assert page.locator('body').get_attribute('data-animation')=='Eat'
    page.wait_for_function("!document.getElementById('feed').disabled",timeout=35000)
    print('feed complete',page.locator('#h-val').inner_text(),page.locator('#treats').inner_text())
-   page.locator('#cuddle').click()
+   page.evaluate('Math.random=()=>0.1');page.locator('#cuddle').click()
    page.wait_for_function("document.body.dataset.behavior==='petted' && Number(document.body.dataset.blink)>.80",timeout=35000)
    page.screenshot(path=str(base/'test-output'/'kitten-3d-affection-blink.png'))
    print('affection slow blink verified')
